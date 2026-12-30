@@ -41,7 +41,7 @@
 
 ## 使用
 
-1. 从 [Releases](../../releases) 下载 `DroidAlas-x.y.z.apk` 安装（arm64，Android 11+，建议 8G 内存，预留 ~25GB 空间：客机 + rootfs + 游戏资源）。
+1. 从 [Releases](https://github.com/MannixWu/DroidAlas/releases/latest) 下载 `DroidAlas-x.y.z.apk` 安装（arm64，Android 11+，建议 8G 内存，预留 ~25GB 空间：客机 + rootfs + 游戏资源）。
 2. 首次启动会依次：解包客机 → 启动客机 → 修客机网络验证 → 解包 ALAS rootfs → 从 GitHub 拉取 ALAS 源码 → 起 OCR 服务与 ALAS 控制台。
    - Android 12+ 需要先关掉「子进程限制」（app 会给出提示和跳转；用电脑也可以：`adb shell settings put global settings_enable_monitor_phantom_procs false`）。
 3. 客机里装好碧蓝航线（和正常手机一样在客机画面里下游戏 / 用 `adb -s 127.0.0.1:5566 install`）。游戏资源约 17.8GB。
