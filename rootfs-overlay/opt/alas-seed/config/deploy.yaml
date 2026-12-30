@@ -1,0 +1,45 @@
+Deploy:
+  Git:
+    Repository: https://github.com/LmeSzinc/AzurLaneAutoScript
+    Branch: master
+    GitExecutable: /usr/bin/git
+    GitProxy: null
+    SSLVerify: true
+    AutoUpdate: true
+  Python:
+    PythonExecutable: /usr/bin/python3
+    PypiMirror: https://mirrors.aliyun.com/pypi/simple
+    InstallDependencies: false
+    RequirementsFile: ./deploy/headless/requirements.txt
+  Adb:
+    AdbExecutable: /usr/bin/adb
+    ReplaceAdb: false
+    AutoConnect: false
+    InstallUiautomator2: false
+  Ocr:
+    UseOcrServer: true
+    StartOcrServer: false
+    OcrServerPort: 22268
+    OcrClientAddress: 127.0.0.1:22268
+  Update:
+    EnableReload: true
+    CheckUpdateInterval: 5
+    AutoRestartTime: 03:50
+  Misc:
+    DiscordRichPresence: false
+  RemoteAccess:
+    EnableRemoteAccess: false
+    SSHUser: null
+    SSHServer: null
+    SSHExecutable: null
+  Webui:
+    WebuiHost: 127.0.0.1
+    WebuiPort: 22267
+    Language: zh-CN
+    Theme: default
+    DpiScaling: true
+    Password: null
+    CDN: false
+    Run: null
+    WebuiSSLKey: null
+    WebuiSSLCert: null

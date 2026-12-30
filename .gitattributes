@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.so binary
+*.wav binary
+*.onnx binary
+*.npz binary
+*.keystore binary

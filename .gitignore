@@ -1,0 +1,16 @@
+# build workspace & outputs
+build/
+outputs/
+toolchain/
+.cache/
+
+# big binary assets: fetched (tools/fetch-deps.py) or attached to GitHub Releases
+app/assets/root.tgz
+app/assets/rootfs.tar.gz
+*.keystore
+
+# python / os noise
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
