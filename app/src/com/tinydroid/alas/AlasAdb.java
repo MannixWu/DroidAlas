@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.BindException;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -12,6 +14,29 @@ import java.nio.charset.StandardCharsets;
 
 /** A very small adb client: just enough to run `adb shell` commands against a local, no-auth adbd. */
 final class AlasAdb implements AutoCloseable {
+    static final int DEFAULT_PORT = 5566;
+    static volatile int port = DEFAULT_PORT;
+
+    // Bind on loopback only. Do not send a probe or commands to a busy port.
+    static int availablePort(int preferred) throws IOException {
+        for (int candidate : new int[]{preferred, DEFAULT_PORT, 0}) {
+            try (ServerSocket reserve = new ServerSocket()) {
+                reserve.setReuseAddress(false);
+                reserve.bind(new InetSocketAddress("127.0.0.1", candidate));
+                return reserve.getLocalPort();
+            } catch (BindException e) {
+                if (candidate == 0) throw e;
+            }
+        }
+        throw new IOException("无法分配本机 ADB 端口");
+    }
+
+    static String serial() { return "127.0.0.1:" + port; }
+
+    static boolean managedSerial(String serial, String last) {
+        return serial.equals("127.0.0.1:" + DEFAULT_PORT) || (!last.isEmpty() && serial.equals(last));
+    }
+
     private static final int A_CNXN = 0x4e584e43, A_AUTH = 0x48545541, A_OPEN = 0x4e45504f,
             A_OKAY = 0x59414b4f, A_CLSE = 0x45534c43, A_WRTE = 0x45545257;
     private static final int DEFAULT_TIMEOUT = 15000;
@@ -20,6 +45,7 @@ final class AlasAdb implements AutoCloseable {
     private final InputStream in;
     private final OutputStream out;
     private int nextId = 1;
+    private String banner;
 
     private AlasAdb(Socket s) throws IOException {
         sock = s;
@@ -35,15 +61,26 @@ final class AlasAdb implements AutoCloseable {
             s.setTcpNoDelay(true);
             AlasAdb a = new AlasAdb(s);
             a.send(A_CNXN, 0x01000001, 1024 * 1024, "host::\0".getBytes(StandardCharsets.UTF_8));
-            while (true) {
-                Packet p = a.read();
-                if (p.cmd == A_CNXN) return a;
-                if (p.cmd == A_AUTH) throw new IOException("adb closed: auth requested");
-            }
+            Packet p = a.read();
+            if (p.cmd == A_AUTH) throw new IOException("ADB 要求授权，请检查端口冲突");
+            if (p.cmd != A_CNXN) throw new IOException("ADB 握手异常");
+            a.banner = new String(p.data, StandardCharsets.UTF_8);
+            return a;
         } catch (IOException e) {
             try { s.close(); } catch (IOException ignored) {}
             throw e;
         }
+    }
+
+    static boolean isTinyDroid(String banner) {
+        return banner.startsWith("device::") && (";" + banner.substring(8).replace("\0", "") + ";")
+                .contains(";ro.product.device=tinydroid;");
+    }
+
+    void checkBoot() throws IOException {
+        if (!isTinyDroid(banner)) throw new IOException("ADB 设备不是 TinyDroid，请检查端口占用");
+        if (!"1".equals(shell("getprop sys.boot_completed", 2000).trim()))
+            throw new IOException("客机尚未完成启动");
     }
 
     private static final class Packet {

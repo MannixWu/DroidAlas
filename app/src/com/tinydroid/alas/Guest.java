@@ -72,9 +72,11 @@ final class Guest {
             if (running()) return;
             Files.createDirectories(storage.toPath());
             install();
+            android.content.SharedPreferences prefs = context.getSharedPreferences("tiny_guest", Context.MODE_PRIVATE);
+            AlasAdb.port = AlasAdb.availablePort(prefs.getInt("port", AlasAdb.DEFAULT_PORT));
             ArrayList<String> args = new ArrayList<>(Arrays.asList(executable,
                     "--sys", new File(runtime, "image").getPath(), "--data", storage.getPath(),
-                    "--framebus", bus(context).getPath(), "--adb", String.valueOf(AlasActivity.ADB_PORT),
+                    "--framebus", bus(context).getPath(), "--adb", String.valueOf(AlasAdb.port),
                     "--net", "--no-stats", "--no-login-scan", "--locale", "zh-CN",
                     "--gl", "auto", "--azl-fps", "30,15"));
             if (game.isFile()) { args.add("--app"); args.add(game.getPath()); }
@@ -84,6 +86,7 @@ final class Guest {
             pb.environment().put("HOME", base.getPath());
             pb.environment().put("TMPDIR", context.getCacheDir().getPath());
             process = pb.start();
+            prefs.edit().putInt("port", AlasAdb.port).apply();
             process.getOutputStream().close();
         }
     }

@@ -13,8 +13,8 @@ APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "build")
 DIST = os.path.join(ROOT, "outputs")
 APK_NAME = "TinyAlas-0.6.3.apk"
-VERSION_CODE = "38"
-VERSION_NAME = "0.6.3-tiny"
+VERSION_CODE = "39"
+VERSION_NAME = "0.6.3-tiny.2"
 EXE = ".exe" if os.name == "nt" else ""
 
 

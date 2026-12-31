@@ -366,6 +366,38 @@ final class AlasProot {
         }
     }
 
+    /** Only migrate the serial that this app supplied. Preserve custom devices and methods. */
+    boolean syncGuestSerial() throws IOException {
+        File f = new File(extAlasDir, "config/alas.json");
+        if (!f.isFile()) return false;
+        android.content.SharedPreferences prefs = ctx.getSharedPreferences("tiny_guest", Context.MODE_PRIVATE);
+        String target = AlasAdb.serial();
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(
+                    new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            org.json.JSONObject emu = root.getJSONObject("Alas").getJSONObject("Emulator");
+            String old = emu.optString("Serial");
+            if (!old.equals(target)) {
+                if (!AlasAdb.managedSerial(old, prefs.getString("managed", ""))) {
+                    log("保留自定义设备地址，需要切换到客机时请在设置中写入 ADB 地址");
+                    return false;
+                }
+                emu.put("Serial", target);
+                File tmp = File.createTempFile("alas-", ".tmp", f.getParentFile());
+                try {
+                    Files.write(tmp.toPath(), root.toString(2).getBytes(StandardCharsets.UTF_8));
+                    Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                } finally { Files.deleteIfExists(tmp.toPath()); }
+                log("已同步 ALAS 设备地址 " + target);
+            }
+            prefs.edit().putString("managed", target).apply();
+            return !old.equals(target);
+        } catch (org.json.JSONException e) {
+            throw new IOException("无法读取 ALAS 设备配置，原文件已保留", e);
+        }
+    }
+
     private static void deleteTree(File f) throws IOException {
         if (Files.isSymbolicLink(f.toPath())) {
             Files.deleteIfExists(f.toPath());
@@ -438,6 +470,7 @@ final class AlasProot {
     }
 
     void start() throws IOException {
+        syncGuestSerial();
         // 1) OCR helper server (outside the ALAS tree; ALAS connects to it via UseOcrServer)
         List<String> ocr = new ArrayList<>(prootBase());
         ocr.add("-w");

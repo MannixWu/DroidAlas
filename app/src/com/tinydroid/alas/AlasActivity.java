@@ -46,7 +46,6 @@ import java.util.Locale;
 /** TinyAlas: hangar page (live guest preview + scheduler control), ALAS WebUI page, settings page. */
 public final class AlasActivity extends Activity {
     static final String HOST = "127.0.0.1";
-    static final int ADB_PORT = 5566;
     static final int ALAS_PORT = 22267;
     static final int OCR_PORT = 22268;
 
@@ -88,7 +87,7 @@ public final class AlasActivity extends Activity {
     private boolean logTabAlasSel;
 
     // settings page widgets
-    private TextView setGuest, setSched;
+    private TextView setGuest, setSched, setAdb;
     private TextView setWebZoom;
     private TextView setAlasSrc;
     private TextView setAlasSerial;
@@ -148,6 +147,10 @@ public final class AlasActivity extends Activity {
 
     private volatile boolean busy;
     private volatile boolean ready;
+    private volatile FrameView preview;
+    private volatile boolean adbReady;
+    private volatile int bootGeneration;
+    private volatile String bootStage = "正在准备客机…";
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -594,13 +597,13 @@ public final class AlasActivity extends Activity {
         FrameLayout pv = new FrameLayout(this);
         pv.setBackground(round(0xFF0A0E12, dp(14), C_LINE, dp(1)));
         pv.setClipToOutline(true);
-        FrameView surface = new FrameView(this, false);
+        FrameView surface = preview = new FrameView(this, false);
         pv.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         previewOverlay = tv("正在接入画面…", 14, C_MUTED, false);
         previewOverlay.setGravity(Gravity.CENTER);
         pv.addView(previewOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pv.setOnClickListener(v -> {
-            if (ready && Guest.running()) startActivity(new Intent(this, GuestScreen.class));
+            if (Guest.running() && (surface.hasFrame() || ready)) startActivity(new Intent(this, GuestScreen.class));
             else appendLog("环境还没就绪");
         });
 
@@ -1165,7 +1168,8 @@ public final class AlasActivity extends Activity {
         wdEscalating = true;
         appendLog("看门狗：15 分钟内第 " + WD_ESCALATE_HITS + " 次掉线，杀掉游戏 " + pkg + " 并重启 ALAS");
         new Thread(() -> {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 6000)) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, AlasAdb.port, 6000)) {
+                adb.checkBoot();
                 adb.shell("am force-stop " + pkg);
                 appendLog("看门狗：已杀掉 " + pkg);
             } catch (Throwable t) {
@@ -1321,11 +1325,12 @@ public final class AlasActivity extends Activity {
                 String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 org.json.JSONObject root = new org.json.JSONObject(text);
                 org.json.JSONObject emu = root.getJSONObject("Alas").getJSONObject("Emulator");
-                emu.put("Serial", HOST + ":" + ADB_PORT);
+                emu.put("Serial", AlasAdb.serial());
                 emu.put("ScreenshotMethod", "ADB");
                 emu.put("ControlMethod", "ADB");
                 java.nio.file.Files.write(f.toPath(), root.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                appendLog("已把 ADB 地址 " + HOST + ":" + ADB_PORT + " 写入 ALAS 配置（截图 ADB / 操控 ADB）");
+                getSharedPreferences("tiny_guest", MODE_PRIVATE).edit().putString("managed", AlasAdb.serial()).apply();
+                appendLog("已把 ADB 地址 " + AlasAdb.serial() + " 写入 ALAS 配置（截图 ADB / 操控 ADB）");
                 appendLog("调度器正在运行时，停止后重新开始挂机才会用新地址。");
                 ui.post(this::refreshSettingsLabels);
                 if (webLoaded) ui.post(this::reloadWebPage);
@@ -1498,7 +1503,9 @@ public final class AlasActivity extends Activity {
         Kv sg = kv("客机", "未启动");
         setGuest = sg.value;
         env.addView(sg.root, rowParams());
-        env.addView(kv("ADB 地址", HOST + ":" + ADB_PORT).root, rowParams());
+        Kv address = kv("ADB 地址", AlasAdb.serial());
+        setAdb = address.value;
+        env.addView(address.root, rowParams());
         env.addView(kv("ALAS WebUI", HOST + ":" + ALAS_PORT).root, rowParams());
         env.addView(kv("OCR 服务", HOST + ":" + OCR_PORT).root, rowParams());
         Kv ss = kv("ALAS 调度器", "已停止");
@@ -1575,7 +1582,7 @@ public final class AlasActivity extends Activity {
         LinearLayout gRow = new LinearLayout(this);
         gRow.setOrientation(LinearLayout.HORIZONTAL);
         Button full = btn("查看客机画面", C_CARD2, C_TEXT, v -> {
-            if (ready && Guest.running()) startActivity(new Intent(this, GuestScreen.class));
+            if (Guest.running() && (preview.hasFrame() || ready)) startActivity(new Intent(this, GuestScreen.class));
             else appendLog("环境还没就绪");
         });
         Button restart = btn("重启客机", C_CARD2, C_TEXT, v -> confirmRestart());
@@ -1598,7 +1605,7 @@ public final class AlasActivity extends Activity {
         LinearLayout.LayoutParams pcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         pcp.topMargin = dp(10);
         cfg.addView(pushCfg, pcp);
-        TextView cfgHint = tv("写入 Serial = 127.0.0.1:5566、截图方式 ADB、操控方式 ADB；调度器正在运行时，停止后重新开始挂机才会用新地址。", 11, C_MUTED, false);
+        TextView cfgHint = tv("写入当前客机的 ADB 地址，截图和操控均设为 ADB。请先停止调度器。", 11, C_MUTED, false);
         cfgHint.setPadding(0, dp(6), 0, 0);
         cfg.addView(cfgHint);
         addCard(page, cfg);
@@ -1640,7 +1647,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.3-tiny").root, rowParams());
+        about.addView(kv("版本", "0.6.3-tiny.2").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 
@@ -1719,7 +1726,7 @@ public final class AlasActivity extends Activity {
             schedWeb = want;
             ui.post(this::refreshStates);
         }
-        if ("idle".equals(want) && autoStartPending && !schedCtlBusy) {
+        if ("idle".equals(want) && autoStartPending && adbReady && !schedCtlBusy) {
             autoStartPending = false;
             appendLog("启动后自动挂机");
             schedClick("start");
@@ -1736,7 +1743,10 @@ public final class AlasActivity extends Activity {
         String schedText = sched ? "运行中" : "已停止";
         if (pill != null) {
             String t;
-            if (!ready) t = busy ? "正在启动环境…" : (guestUp ? "环境准备中…" : "环境未启动");
+            if (!guestUp && !busy) t = "客机未运行";
+            else if (!ready) t = busy ? bootStage : "启动失败，查看日志";
+            else if (!adbReady) t = "客机已启动 · 等待 ADB";
+            else if (busy && !sched) t = "正在准备 ALAS…";
             else t = sched ? "挂机中" : "环境已就绪";
             pill.setText(t);
         }
@@ -1746,12 +1756,15 @@ public final class AlasActivity extends Activity {
         }
         if (setAlasSrc != null) setAlasSrc.setText(alasStateText());
         if (setGuest != null) setGuest.setText(guestUp ? "运行中" : "未启动");
+        if (setAdb != null) setAdb.setText(guestUp ? AlasAdb.serial() : "未连接");
         if (setSched != null) { setSched.setText(schedText); setSched.setTextColor(sched ? C_ACCENT : C_TEXT); }
         if (previewOverlay != null) {
-            previewOverlay.setText(busy ? "正在接入画面…" : "请在设置中重启 TinyDroid");
-            previewOverlay.setVisibility(guestUp && ready ? View.GONE : View.VISIBLE);
+            previewOverlay.setText(ready && guestUp ? "等待首帧，正在重试…" :
+                    busy ? bootStage : "未取得画面，请查看应用日志");
+            previewOverlay.setVisibility(guestUp && preview.hasFrame() ? View.GONE : View.VISIBLE);
         }
-        if (btnStart != null) { btnStart.setEnabled(ready && !sched); btnStart.setAlpha(ready && !sched ? 1f : 0.45f); }
+        boolean canStart = guestUp && ready && adbReady && !sched && !busy && webLoaded && !alasBusy;
+        if (btnStart != null) { btnStart.setEnabled(canStart); btnStart.setAlpha(canStart ? 1f : 0.45f); }
         if (btnStop != null) { btnStop.setEnabled(sched); btnStop.setAlpha(sched ? 1f : 0.45f); }
     }
 
@@ -1769,6 +1782,7 @@ public final class AlasActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        bootGeneration++;
         tickRunning = false;
         ui.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -1843,24 +1857,45 @@ public final class AlasActivity extends Activity {
     }
 
     private void bootGuest() throws Exception {
-        appendLog("正在启动 TinyDroid · FrameBus 1280×720");
+        int generation = ++bootGeneration;
+        adbReady = false;
+        bootStage = "正在准备客机运行时…";
+        appendLog(bootStage);
         guest.start();
+        bootStage = "正在等待客机首帧…";
+        if (AlasAdb.port != AlasAdb.DEFAULT_PORT) appendLog("已选用备用端口 " + AlasAdb.port);
+        appendLog("TinyDroid 已启动，分别检测画面和 ADB " + AlasAdb.serial());
+        new Thread(() -> monitorAdb(generation), "tiny-adb-check").start();
         long deadline = android.os.SystemClock.elapsedRealtime() + 90000;
-        IOException last = null;
-        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+        while (generation == bootGeneration && android.os.SystemClock.elapsedRealtime() < deadline) {
             if (!Guest.running()) throw new IOException(guest.failure());
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 2500)) {
-                if ("tinydroid".equals(adb.shellTrim("getprop ro.product.device"))
-                        && "1".equals(adb.shellTrim("getprop sys.boot_completed"))
-                        && new java.io.File(Guest.bus(this), "input.sock").exists()
-                        && Guest.running()) {
-                    appendLog("TinyDroid 已就绪，ADB " + HOST + ":" + ADB_PORT);
-                    return;
-                }
-            } catch (IOException e) { last = e; }
-            Thread.sleep(500);
+            if (preview.hasFrame() || adbReady) {
+                appendLog(preview.hasFrame() ? "已收到客机画面，可以进入全屏" : "客机已就绪，等待预览首帧");
+                return;
+            }
+            Thread.sleep(150);
         }
-        throw new IOException("TinyDroid 启动超时，请检查本机 5566 端口和客机日志", last);
+        throw new IOException("客机未返回画面或有效 ADB 响应，请检查应用日志并重启客机");
+    }
+
+    private void monitorAdb(int generation) {
+        String previous = "";
+        for (int i = 0; generation == bootGeneration && Guest.running(); i++) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, AlasAdb.port, 2000)) {
+                adb.checkBoot();
+                if (generation != bootGeneration || !Guest.running()) return;
+                adbReady = true;
+                appendLog("ADB 已确认 TinyDroid 启动完成");
+                return;
+            } catch (IOException e) {
+                if (i >= 2 && !previous.equals(e.toString())) {
+                    previous = e.toString();
+                    appendLog("ADB " + AlasAdb.serial() + " 暂不可用，自动重试。原因 " + previous);
+                }
+            }
+            try { Thread.sleep(i < 3 ? 600 : 5000); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); return; }
+        }
     }
 
     private AlasProot ensureProot() {
@@ -2002,6 +2037,7 @@ public final class AlasActivity extends Activity {
     private void onStopHangar() { schedClick("stop"); }
 
     private void schedClick(String mode) {
+        if ("start".equals(mode) && !adbReady) { appendLog("ADB 未就绪，暂不能开始挂机"); return; }
         if (proot == null || !ready) { appendLog("环境还没就绪"); return; }
         if (web == null) return;
         if (schedCtlBusy) { appendLog("上一个操作还没完成…"); return; }
@@ -2106,11 +2142,17 @@ public final class AlasActivity extends Activity {
             try {
                 if (apk != null) appendLog("已导入 " + guest.importGame(apk));
                 ready = false;
+                bootGeneration++;
+                adbReady = false;
+                bootStage = "正在重启客机…";
                 ui.post(this::refreshStates);
                 guest.stop();
                 bootGuest();
                 if (proot == null || !proot.webuiAlive()) startAlasServices();
-                else ready = true;
+                else {
+                    if (proot.syncGuestSerial()) ui.post(this::reloadWebPage);
+                    ready = true;
+                }
                 appendLog("TinyDroid 已重启");
             } catch (Throwable t) {
                 appendLog("操作失败: " + t);

@@ -12,6 +12,18 @@ public final class BridgeTest {
     }
 
     public static void main(String[] args) throws Exception {
+        try (java.net.ServerSocket busy = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+            int chosen = AlasAdb.availablePort(busy.getLocalPort());
+            check(chosen > 0 && chosen != busy.getLocalPort(), "busy port");
+            check(AlasAdb.availablePort(chosen) == chosen, "reuse available port");
+        }
+        check(AlasAdb.managedSerial("127.0.0.1:5566", ""), "migrate default");
+        check(AlasAdb.managedSerial("127.0.0.1:32010", "127.0.0.1:32010"), "migrate previous");
+        check(!AlasAdb.managedSerial("127.0.0.1:7777", "127.0.0.1:32010"), "preserve custom");
+        check(AlasAdb.isTinyDroid("device::ro.product.name=tinydroid;ro.product.device=tinydroid;features=a"), "ADB banner");
+        check(AlasAdb.isTinyDroid("device::ro.product.device=tinydroid\0"), "legacy banner");
+        check(!AlasAdb.isTinyDroid("device::ro.product.device=tinydroid-other;"), "foreign device");
+        check(!AlasAdb.isTinyDroid("device::ro.product.name=tinydroid;"), "missing device");
         byte[] frame = ByteBuffer.allocate(56).putInt(0x46423032).putInt(1280).putInt(720)
                 .putInt(3).putInt(5120).putInt(0).putLong(0x100000001L).array();
         check(FrameProtocol.sequence(frame) == 0x100000001L, "FB02 sequence");
@@ -38,6 +50,7 @@ public final class BridgeTest {
         if (args.length == 0) return;
 
         try (AlasAdb adb = AlasAdb.connect("127.0.0.1", Integer.parseInt(args[0]), 5000)) {
+            adb.checkBoot();
             check("tinydroid".equals(adb.shellTrim("getprop ro.product.device")), "device");
             check("1".equals(adb.shellTrim("getprop sys.boot_completed")), "boot");
             check("0".equals(adb.shellTrim("id -u")), "guest adb uid");

@@ -20,6 +20,8 @@ final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
     private final boolean fullscreen;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile Thread reader;
+    private volatile boolean displayed;
+    boolean hasFrame() { return displayed; }
 
     FrameView(Context c, boolean fullscreen) {
         super(c);
@@ -34,6 +36,7 @@ final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
     }
 
     @Override public void surfaceCreated(SurfaceHolder h) {
+        displayed = false;
         reader = new Thread(this::render, fullscreen ? "tiny-screen" : "tiny-preview");
         reader.start();
     }
@@ -49,7 +52,7 @@ final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
         Bitmap bitmap = Bitmap.createBitmap(FrameProtocol.WIDTH, FrameProtocol.HEIGHT, Bitmap.Config.ARGB_8888);
         try {
             while (active()) {
-                if (!Guest.running()) { Thread.sleep(250); continue; }
+                if (!Guest.running()) { displayed = false; Thread.sleep(250); continue; }
                 try (FrameBus.Capture capture = new FrameBus.Capture(getContext())) {
                     long previous = -1;
                     int width = 0, height = 0;
@@ -62,7 +65,10 @@ final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
                         if (changed && active()) {
                             width = getWidth();
                             height = getHeight();
-                            if (drawFrame(bitmap)) previous = seq;
+                            if (drawFrame(bitmap)) {
+                                previous = seq;
+                                displayed = true;
+                            }
                         }
                         // Keep preview requests outside the host's 95 ms continuous video window.
                         Thread.sleep(Math.max(1, (fullscreen ? 33 : 250) - (SystemClock.elapsedRealtime() - start)));
@@ -71,11 +77,12 @@ final class FrameView extends SurfaceView implements SurfaceHolder.Callback {
                     if (!active()) break;
                     Log.w("TinyDroid", "FrameBus 暂不可用，尝试 ADB 截图", e);
                     // Some kernels do not support the memfd seals used by FB02.
-                    try (AlasAdb adb = AlasAdb.connect(AlasActivity.HOST, AlasActivity.ADB_PORT, 2000)) {
+                    try (AlasAdb adb = AlasAdb.connect(AlasActivity.HOST, AlasAdb.port, 2000)) {
+                        adb.checkBoot();
                         byte[] png = adb.screenshot();
                         Bitmap backup = BitmapFactory.decodeByteArray(png, 0, png.length);
                         if (backup != null) {
-                            if (active()) drawFrame(backup);
+                            if (active() && drawFrame(backup)) displayed = true;
                             backup.recycle();
                         }
                     } catch (IOException | RuntimeException ignored) {}

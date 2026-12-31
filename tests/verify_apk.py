@@ -18,6 +18,7 @@ def verify(apk):
         assert not any('droidbox' in name or name in {'assets/root.tgz', 'assets/root.id'} for name in entries)
         assert z.testzip() is None
         dex = z.read('classes.dex')
+        assert all(name in dex for name in (b'availablePort', b'syncGuestSerial', b'monitorAdb', b'hasFrame'))
         assert b'com/tinydroid/alas/AlasActivity;' in dex and b'com/droidbox/app' not in dex
         lib = 'lib/arm64-v8a/'
         host = z.read(lib + 'libtinydroid.so')
