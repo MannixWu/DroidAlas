@@ -4,7 +4,7 @@
 
 ## 本机重建
 
-使用 Python 3.11+、JDK 17、Android SDK 36、Build Tools 36.0.0 和 NDK r28c。设置 `JAVA_HOME` 和 `ANDROID_HOME`。在项目根目录执行以下 PowerShell 命令。先将 [TinyAlas 预发布页](https://github.com/ReDawn2020/DroidAlas/releases/tag/tinyalas-v0.6.3-preview.1) 中的 APK 保存到根目录以外的上一级目录。脚本只提取经过 SHA-256 校验的宿主、系统镜像和版本标记。其余组件均使用当前源码和原版 ALAS 环境构建。
+使用 Python 3.11+、JDK 17、Android SDK 36、Build Tools 36.0.0 和 NDK r28c。设置 `JAVA_HOME` 和 `ANDROID_HOME`。在项目根目录执行以下 PowerShell 命令。先将 [TinyAlas 预发布页](https://github.com/ReDawn2020/TinyAlas/releases/tag/tinyalas-v0.6.3-preview.1) 中的 APK 保存到根目录以外的上一级目录。脚本只提取经过 SHA-256 校验的宿主、系统镜像和版本标记。其余组件均使用当前源码和原版 ALAS 环境构建。
 
 ```powershell
 python tools/fetch-deps.py
