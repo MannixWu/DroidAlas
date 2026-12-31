@@ -1,9 +1,11 @@
-"""Download only the verified ALAS userspace. The four PRoot libraries are tracked."""
+"""Download verified ALAS userspace and the guest's Simplified Chinese font."""
 import hashlib
 from pathlib import Path
 import shutil
 import tempfile
 import urllib.request
+
+import guest_font
 
 URL = 'https://github.com/MannixWu/DroidAlas/releases/download/v0.6.3/rootfs.tar.gz'
 SHA256 = 'f0680754f635379b35a307d328d57b8173e5a8768444a106bdb5e6bb5d8a85e9'
@@ -27,3 +29,4 @@ if __name__ == '__main__':
             check(temp)
             temp.replace(DEST)
     print('Verified ALAS rootfs', SHA256)
+    guest_font.fetch()

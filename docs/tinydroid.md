@@ -4,7 +4,7 @@
 
 ## 本机重建
 
-使用 Python 3.11+、JDK 17、Android SDK 36、Build Tools 36.0.0 和 NDK r28c。设置 `JAVA_HOME` 和 `ANDROID_HOME`。在项目根目录执行以下 PowerShell 命令。先将 [TinyAlas 预发布页](https://github.com/ReDawn2020/TinyAlas/releases/tag/tinyalas-v0.6.3-preview.1) 中的 APK 保存到根目录以外的上一级目录。脚本只提取经过 SHA-256 校验的宿主、系统镜像和版本标记。其余组件均使用当前源码和原版 ALAS 环境构建。
+使用 Python 3.11+、JDK 17、Android SDK 36、Build Tools 36.0.0 和 NDK r28c。设置 `JAVA_HOME` 和 `ANDROID_HOME`。在项目根目录执行以下 PowerShell 命令。先将 [TinyAlas 预发布页](https://github.com/ReDawn2020/TinyAlas/releases/tag/tinyalas-v0.6.3-preview.2) 中的 APK 保存到根目录以外的上一级目录。脚本只提取经过 SHA-256 校验的宿主、系统镜像和版本标记。其余组件均使用当前源码和原版 ALAS 环境构建。
 
 ```powershell
 python tools/fetch-deps.py
@@ -14,6 +14,8 @@ python tests/verify_apk.py
 $src = 'app/src/com/tinydroid/alas'
 & "$env:JAVA_HOME/bin/javac" -encoding UTF-8 -d build/tests "$src/AlasAdb.java" "$src/FrameProtocol.java" tests/BridgeTest.java
 & "$env:JAVA_HOME/bin/java" -cp build/tests com.tinydroid.alas.BridgeTest
+& "$env:JAVA_HOME/bin/javac" -encoding UTF-8 -d build/tests "$src/GuestFont.java" tests/GuestFontTest.java
+& "$env:JAVA_HOME/bin/java" -cp build/tests com.tinydroid.alas.GuestFontTest outputs/TinyAlas-0.6.3.apk
 ```
 
 保留本机 build 目录下的 tinyalas.keystore 和 signing.pass 才能用同一开发签名覆盖安装。它仅用于本地测试，勿上传。生成的 APK、签名、游戏和大体积构建输入都不纳入 Git。
@@ -21,6 +23,14 @@ $src = 'app/src/com/tinydroid/alas'
 - 宿主 SHA-256 为 `559291d45803c791907330a00dcfe64774ff3edee3b913acd457fc8ceb15659e`。程序会校验 ARM64、PIE、Android 动态链接器及 FrameBus 特征，拒绝普通 Linux ARM64 宿主。
 - 运行时来自本地 v0.11.5 归档，仅提取通用 image 和声明，不使用其中的 Linux 可执行程序。解包只更新 `files/tiny/runtime`，客机存储在 `files/tiny/storage`。
 - ALAS 的 Ubuntu rootfs 来自上游 0.6.3 发布包，已验证 SHA-256。新配置从 APK 内单独的 `assets/alas.json` 生成，以免读取原 rootfs 中的 MaaTouch 默认值。已有配置可在设置页手动更新连接方式。
+
+## 中文字体
+
+构建前，`tools/fetch-deps.py` 会下载固定版本的 [Noto Sans SC Regular](https://github.com/notofonts/noto-cjk/blob/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf) 并验证 SHA-256。字体原文件及 [SIL OFL 1.1 许可](NotoSansSC-OFL.txt) 随 APK 分发。手机首次启动无需联网下载字体。
+
+宿主按字体文件名查找汉字回退字体。启动前，应用将字体安装到私有的 `files/tiny/.fonts/NotoSansSC-Regular.otf`。即使复用了以前解包的系统镜像，也会独立校验并修复缺失或损坏的字体，不修改游戏数据。
+
+在隔离的 Windows 客机上，移除可用的中文宿主字体后能复现方框。仅加载从 40 版 APK 提取的字体后，桌面日期、文件、设置和游戏画面选项都能显示中文。仍需在安卓真机复核覆盖升级后的显示效果。
 
 ## 验收范围
 
@@ -48,4 +58,4 @@ APK 已验证 v3 签名、ZIP 对齐、包名、入口、标签、运行时清�
 
 1. **优先减少 ALAS 截图开销。** 当前手机面板用 FrameBus，共享 RGB 数据经 NEON 转成 RGBA，复用位图。上游 ALAS 仍走 ADB PNG。要让 ALAS 也能直连，需要在 PRoot 中映射私有套接字并适配同应用 UID 校验。客户端应校验服务端的身份。应保留对端校验和 ADB 回退。
 2. **先量功耗再下调帧率。** 国服自适应上限为交互 30、空闲 15 FPS。挂机预览每 250 毫秒取一次，隐藏后释放读图连接。可在相同机型、相同场景下对比 24/12 和 30/15，记录误识别、触控延迟和电池温度。显示帧率、截图请求频率和任务吞吐量要分开看。
-3. **缩小剩余安装体积。** 当前 APK 为 383,415,706 字节，原版 0.6.3 为 1,100,846,662 字节，减少 65.17%。其中 ALAS rootfs 占 318,858,011 字节。后续可优先排查 Python 测试文件、重复依赖与包缓存，保留 OCR、Git、证书和离线导入能力，逐项回归。
+3. **缩小剩余安装体积。** 当前 APK 为 390,657,581 字节，原版 0.6.3 为 1,100,846,662 字节，减少 64.51%。其中 ALAS rootfs 占 318,858,011 字节。后续可优先排查 Python 测试文件、重复依赖与包缓存，保留 OCR、Git、证书和离线导入能力，逐项回归。

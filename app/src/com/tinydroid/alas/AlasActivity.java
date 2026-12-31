@@ -1647,7 +1647,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.3-tiny.2").root, rowParams());
+        about.addView(kv("版本", "0.6.3-tiny.3").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 

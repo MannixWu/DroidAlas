@@ -72,6 +72,10 @@ final class Guest {
             if (running()) return;
             Files.createDirectories(storage.toPath());
             install();
+            // The image can be cached across upgrades. Always check the private host font separately.
+            try (InputStream font = context.getAssets().open("fonts/" + GuestFont.NAME)) {
+                GuestFont.install(base, font);
+            }
             android.content.SharedPreferences prefs = context.getSharedPreferences("tiny_guest", Context.MODE_PRIVATE);
             AlasAdb.port = AlasAdb.availablePort(prefs.getInt("port", AlasAdb.DEFAULT_PORT));
             ArrayList<String> args = new ArrayList<>(Arrays.asList(executable,
@@ -84,6 +88,7 @@ final class Guest {
             ProcessBuilder pb = new ProcessBuilder(args).directory(base).redirectErrorStream(true).redirectOutput(log);
             pb.environment().put("TINYDROID_LIFETIME", marker.getPath());
             pb.environment().put("HOME", base.getPath());
+            pb.environment().remove("TINYDROID_NOFONTS");
             pb.environment().put("TMPDIR", context.getCacheDir().getPath());
             process = pb.start();
             prefs.edit().putInt("port", AlasAdb.port).apply();

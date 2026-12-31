@@ -2,7 +2,11 @@
 
 TinyAlas 基于 [DroidAlas 0.6.3](https://github.com/MannixWu/DroidAlas)，内置适配过的 TinyDroid Android ARM64 宿主和 Android 11 运行时。应用包名为 `com.tinydroid.alas`。保留挂机面板、ALAS WebUI、OCR 和后台保活。当前为个人测试构建，手机端兼容性待验证。
 
-[下载测试 APK](https://github.com/ReDawn2020/TinyAlas/releases/tag/tinyalas-v0.6.3-preview.1) · [查看已验证项和已知限制](docs/tinydroid.md)
+[下载测试 APK](https://github.com/ReDawn2020/TinyAlas/releases/tag/tinyalas-v0.6.3-preview.2) · [查看已验证项和已知限制](docs/tinydroid.md)
+
+## 预览版更新
+
+版本号 40 修复了客机桌面、日期和设置页中文显示为方框的问题，保留 39 版的 ADB 端口自动切换。可覆盖安装同签名旧版，重新启动客机即可，无需清除数据或重新导入游戏。字体随 APK 提供，详见 [Noto Sans SC 许可](docs/NotoSansSC-OFL.txt)。
 
 ## 首次使用
 
@@ -15,7 +19,7 @@ TinyAlas 基于 [DroidAlas 0.6.3](https://github.com/MannixWu/DroidAlas)，内�
 ## 常见问题
 
 - **通过应用下载的官方 ALAS 能跟随备用端口吗？** 能。启动 WebUI 前会检查下载目录中的 `alas-src/config/alas.json`，只同步默认地址或上次由本应用管理的地址。同步不会改变截图和控制方式。其他命名配置、另一个应用或电脑上独立运行的 ALAS 需要另外设置。手动点“把 ADB 地址写入 ALAS 配置”还会把截图和控制设为 ADB。
-- **游戏在厂商标志后黑屏怎么办？** 先确认黑屏时能否用悬浮键返回客机桌面。可在客机桌面打开设置，在 Game graphics (OpenGL) 下临时选择 Processor，完全退出游戏再打开。软件渲染会较慢，测试结束后可改回 Automatic。仍有问题时请保留黑屏时段的宿主日志，并遮住隐私信息。端口修复尚未验证能解决游戏黑屏。
+- **游戏在厂商标志后黑屏怎么办？** 先确认黑屏时能否用悬浮键返回客机桌面。可在客机桌面打开设置，在“游戏画面 (OpenGL)”下临时选择“处理器”，完全退出游戏再打开。软件渲染会较慢，测试结束后可改回“自动”。仍有问题时请保留黑屏时段的宿主日志，并遮住隐私信息。端口修复尚未验证能解决游戏黑屏。
 
 ## 运行边界
 

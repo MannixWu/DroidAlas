@@ -8,13 +8,15 @@ import subprocess
 import sys
 import zipfile
 
+from tools import guest_font
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "build")
 DIST = os.path.join(ROOT, "outputs")
 APK_NAME = "TinyAlas-0.6.3.apk"
-VERSION_CODE = "39"
-VERSION_NAME = "0.6.3-tiny.2"
+VERSION_CODE = "40"
+VERSION_NAME = "0.6.3-tiny.3"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -49,6 +51,9 @@ def run(cmd, **kw):
 
 
 def main():
+    if not guest_font.FONT.is_file():
+        sys.exit("Missing Noto Sans SC. Run python tools/fetch-deps.py")
+    guest_font.verify()
     java_home = find_java_home()
     sdk = find_sdk()
     bindir = os.path.join(java_home, "bin")
@@ -114,6 +119,8 @@ def main():
             z.write(os.path.join(APP, "assets", name), "assets/" + name)
         for name in ("tiny.tgz", "tiny.id"):
             z.write(os.path.join(tiny, name), "assets/" + name)
+        z.write(guest_font.FONT, "assets/fonts/" + guest_font.NAME, compress_type=zipfile.ZIP_DEFLATED)
+        z.write(guest_font.LICENSE, "assets/fonts/OFL.txt", compress_type=zipfile.ZIP_DEFLATED)
         z.write(os.path.join(ROOT, "rootfs-overlay", "opt", "alas-seed", "config", "alas.json"),
                 "assets/alas.json")
         for name in ("libandroid-shmem.so", "libproot-loader.so", "libproot.so", "libtalloc.so"):

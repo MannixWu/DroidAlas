@@ -18,10 +18,16 @@ def verify(apk):
         assert not any('droidbox' in name or name in {'assets/root.tgz', 'assets/root.id'} for name in entries)
         assert z.testzip() is None
         dex = z.read('classes.dex')
+        font = 'fonts/NotoSansSC-Regular.otf'
+        font_hash = 'faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9'
+        assert hashlib.sha256(z.read('assets/' + font)).hexdigest() == font_hash
+        assert b'SIL OPEN FONT LICENSE Version 1.1' in z.read('assets/fonts/OFL.txt')
+        assert b'NotoSansSC-Regular.otf' in dex and b'.fonts' in dex
         assert all(name in dex for name in (b'availablePort', b'syncGuestSerial', b'monitorAdb', b'hasFrame'))
         assert b'com/tinydroid/alas/AlasActivity;' in dex and b'com/droidbox/app' not in dex
         lib = 'lib/arm64-v8a/'
         host = z.read(lib + 'libtinydroid.so')
+        assert b'NotoSansSC-Regular.otf' in host and b'.fonts' in host
         check_host(host)
         assert host == (ROOT / 'build/tiny/libtinydroid.so').read_bytes()
         assert b'Java_com_tinydroid_alas_FrameView_unpack' in z.read(lib + 'libframe.so')
