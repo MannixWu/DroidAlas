@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
-"""Builds the DroidAlas APK with aapt2 / javac / d8 / zipalign / apksigner (no gradle).
-
-What it needs:
-  * JDK 17          -> env JAVA_HOME     (or ./toolchain/jdk17/jdk-*)
-  * Android SDK     -> env ANDROID_HOME  (or ./toolchain/sdk) with build-tools 36 and platforms/android-36
-  * app/assets/root.tgz, app/assets/rootfs.tar.gz
-        root.tgz      tools/fetch-deps.py (from the droidbox release APK)
-        rootfs.tar.gz GitHub Releases of this repo (or pack your own rootfs, see tools/tar-rootfs.sh)
-"""
+"""Build TinyAlas with a staged Android TinyDroid host, JDK 17, SDK and NDK."""
 import glob
 import os
 import shutil
+import secrets
 import subprocess
 import sys
 import zipfile
@@ -19,9 +12,9 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(ROOT, "app")
 OUT = os.path.join(ROOT, "build")
 DIST = os.path.join(ROOT, "outputs")
-APK_NAME = "DroidAlas-0.6.3.apk"
+APK_NAME = "TinyAlas-0.6.3.apk"
 VERSION_CODE = "38"
-VERSION_NAME = "0.6.3"
+VERSION_NAME = "0.6.3-tiny"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -63,11 +56,18 @@ def main():
     java = os.path.join(bindir, "java" + EXE)
     keytool = os.path.join(bindir, "keytool" + EXE)
     bt = newest(glob.glob(os.path.join(sdk, "build-tools", "*")))
-    jar = newest(glob.glob(os.path.join(sdk, "platforms", "android-*", "android.jar")))
+    jar = os.path.join(sdk, "platforms", "android-36", "android.jar")
 
-    for need in ("assets/root.tgz", "assets/rootfs.tar.gz"):
-        if not os.path.isfile(os.path.join(APP, need)):
-            sys.exit("missing app/%s — see README (tools/fetch-deps.py, GitHub Releases)" % need)
+    tiny = os.path.join(OUT, "tiny")
+    for path in [os.path.join(tiny, f) for f in ("tiny.tgz", "tiny.id", "libtinydroid.so")] + [
+            os.path.join(APP, "assets", "rootfs.tar.gz"), jar]:
+        if not os.path.isfile(path):
+            sys.exit(f"missing {path} — see docs/tinydroid.md")
+    ndk = os.environ.get("ANDROID_NDK_HOME") or newest(glob.glob(os.path.join(sdk, "ndk", "*")))
+    clang = newest(glob.glob(os.path.join(ndk, "toolchains", "llvm", "prebuilt", "*", "bin", "clang" + EXE)))
+    run([clang, "--target=aarch64-linux-android30", "-O3", "-Wall", "-Werror", "-shared", "-fPIC",
+         "-Wl,-z,max-page-size=16384", "-Wl,--no-undefined", os.path.join(APP, "jni", "frame.c"),
+         "-ljnigraphics", "-o", os.path.join(tiny, "libframe.so")])
 
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(DIST, exist_ok=True)
@@ -85,10 +85,8 @@ def main():
     run([os.path.join(bt, "aapt2" + EXE), "compile", "--dir", os.path.join(APP, "res"), "-o", res_zip])
 
     # 2. link manifest + resources + assets
-    assets = os.path.join(APP, "assets")
     link = [os.path.join(bt, "aapt2" + EXE), "link", "-I", jar,
             "--manifest", os.path.join(APP, "AndroidManifest.xml"),
-            "-A", assets, "-0", "gz", "-0", "tgz",
             "-o", base_apk, res_zip, "--java", gen,
             "--min-sdk-version", "30", "--target-sdk-version", "28",
             "--version-code", VERSION_CODE, "--version-name", VERSION_NAME]
@@ -111,40 +109,46 @@ def main():
     # 5. add classes.dex + lib/ into the apk (stored, not compressed)
     libdir = os.path.join(APP, "lib", "arm64-v8a")
     with zipfile.ZipFile(base_apk, "a", compression=zipfile.ZIP_STORED) as z:
-        names = set(z.namelist())
-        for entry, src in [("classes.dex", os.path.join(dexdir, "classes.dex"))]:
-            if entry in names:
-                z.writestr(entry, open(src, "rb").read())
-                continue
-            z.write(src, entry)
-        for so in sorted(glob.glob(os.path.join(libdir, "*.so"))):
-            entry = "lib/arm64-v8a/" + os.path.basename(so)
-            if entry in names:
-                continue
-            z.write(so, entry)
+        z.write(os.path.join(dexdir, "classes.dex"), "classes.dex")
+        for name in ("rootfs.tar.gz", "rootfs.id"):
+            z.write(os.path.join(APP, "assets", name), "assets/" + name)
+        for name in ("tiny.tgz", "tiny.id"):
+            z.write(os.path.join(tiny, name), "assets/" + name)
+        z.write(os.path.join(ROOT, "rootfs-overlay", "opt", "alas-seed", "config", "alas.json"),
+                "assets/alas.json")
+        for name in ("libandroid-shmem.so", "libproot-loader.so", "libproot.so", "libtalloc.so"):
+            z.write(os.path.join(libdir, name), "lib/arm64-v8a/" + name)
+        for name in ("libtinydroid.so", "libframe.so"):
+            z.write(os.path.join(tiny, name), "lib/arm64-v8a/" + name)
     print("apk with assets: %.1f MB" % (os.path.getsize(base_apk) / 1e6))
 
     # 6. zipalign
     aligned = os.path.join(OUT, "aligned.apk")
     if os.path.exists(aligned):
         os.remove(aligned)
-    run([os.path.join(bt, "zipalign" + EXE), "-p", "-f", "4", base_apk, aligned])
+    run([os.path.join(bt, "zipalign" + EXE), "-P", "16", "-f", "4", base_apk, aligned])
 
     # 7. keystore (a throw-away dev key, generated on the first build; keep it to allow in-place updates)
-    keystore = os.path.join(OUT, "alas-droidbox.keystore")
+    keystore = os.path.join(OUT, "tinyalas.keystore")
+    # Keep the local test key and its generated password outside version control.
+    password_file = os.path.join(OUT, "signing.pass")
     if not os.path.exists(keystore):
+        if not os.path.exists(password_file):
+            with open(password_file, "x", encoding="ascii") as f:
+                f.write(secrets.token_hex(24))
         run([keytool, "-genkeypair", "-keystore", keystore,
-             "-storepass", "droidbox", "-alias", "droidbox", "-keyalg", "RSA", "-keysize", "3072",
-             "-validity", "20000", "-dname", "CN=alas-droidbox"])
+             "-storepass:file", password_file, "-alias", "tinyalas", "-keyalg", "RSA", "-keysize", "3072",
+             "-validity", "20000", "-dname", "CN=tinyalas"])
 
     # 8. sign
     out_apk = os.path.join(DIST, APK_NAME)
-    if os.path.exists(out_apk):
-        os.remove(out_apk)
+    signed = os.path.join(OUT, "signed.apk")
     run([java, "-jar", os.path.join(bt, "lib", "apksigner.jar"), "sign",
-         "--ks", keystore, "--ks-pass", "pass:droidbox", "--key-pass", "pass:droidbox",
+         "--ks", keystore, "--ks-pass", "file:" + password_file,
          "--v1-signing-enabled", "false", "--v4-signing-enabled", "false",
-         "--out", out_apk, aligned])
+         "--out", signed, aligned])
+    run([java, "-jar", os.path.join(bt, "lib", "apksigner.jar"), "verify", signed])
+    os.replace(signed, out_apk)
     print("BUILT", out_apk, "%.1f MB" % (os.path.getsize(out_apk) / 1e6))
 
 

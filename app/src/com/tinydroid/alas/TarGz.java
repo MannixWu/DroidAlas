@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import android.system.ErrnoException;
 import android.system.Os;

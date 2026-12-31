@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -23,10 +23,10 @@ import android.view.WindowManager;
  */
 public final class KeepAliveService extends Service {
     static final String PREFS = "alas_ui", KEY_AUDIO = "keep_audio", KEY_OVERLAY = "keep_overlay";
-    private static final String CHANNEL = "droidalas_keepalive";
+    private static final String CHANNEL = "tinyalas_keepalive";
     private static final int NOTIF_ID = 0x4141;
-    private static final String ACTION_SYNC = "com.droidbox.app.KEEPALIVE_SYNC";
-    private static final String ACTION_STOP = "com.droidbox.app.KEEPALIVE_STOP";
+    private static final String ACTION_SYNC = "com.tinydroid.alas.KEEPALIVE_SYNC";
+    private static final String ACTION_STOP = "com.tinydroid.alas.KEEPALIVE_STOP";
 
     static volatile boolean running;
     private MediaPlayer player;
@@ -54,7 +54,7 @@ public final class KeepAliveService extends Service {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             NotificationChannel ch = new NotificationChannel(CHANNEL, "后台运行", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("DroidAlas 后台保活通知");
+            ch.setDescription("TinyAlas 后台保活通知");
             if (nm != null) nm.createNotificationChannel(ch);
         }
     }
@@ -85,7 +85,7 @@ public final class KeepAliveService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, flags);
         String what = (audio ? "无声音频" : "") + (audio && overlay ? " + " : "") + (overlay ? "悬浮窗" : "");
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
-        b.setContentTitle("DroidAlas 后台运行中")
+        b.setContentTitle("TinyAlas 后台运行中")
                 .setContentText("保活方式：" + what)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .setOngoing(true)

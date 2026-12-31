@@ -5,7 +5,7 @@
       "PackageName": "com.bilibili.azurlane",
       "ServerName": "disabled",
       "ScreenshotMethod": "ADB",
-      "ControlMethod": "MaaTouch",
+      "ControlMethod": "ADB",
       "ScreenshotDedithering": false,
       "AdbRestart": false
     },

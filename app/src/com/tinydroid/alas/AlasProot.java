@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import android.content.Context;
 import android.content.res.AssetManager;
@@ -62,8 +62,9 @@ final class AlasProot {
 
     private static String readAsset(Context c, String name) {
         try (InputStream in = c.getAssets().open(name)) {
-            byte[] b = in.readAllBytes();
-            return new String(b, StandardCharsets.UTF_8).trim();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line = reader.readLine();
+            return line == null ? "" : line.trim();
         } catch (IOException e) {
             return "";
         }
@@ -87,7 +88,7 @@ final class AlasProot {
             log("ALAS rootfs already unpacked (" + want + ")");
             return;
         }
-        rescueAlasConfig();
+        rescueAlasConfig(new File(rootfsDir, "opt/alas/config"));
         log("unpacking ALAS rootfs (first run, this takes a few minutes)...");
         status.accept("Unpacking ALAS rootfs...");
         deleteTree(rootfsDir);
@@ -132,9 +133,8 @@ final class AlasProot {
         } catch (IOException ignored) { }
     }
 
-    /** Before the rootfs is replaced, keep the ALAS config the user had in the old rootfs. */
-    private void rescueAlasConfig() {
-        File oldCfg = new File(rootfsDir, "opt/alas/config");
+    /** Stop before replacing the source if a user configuration cannot be backed up. */
+    private void rescueAlasConfig(File oldCfg) throws IOException {
         if (!oldCfg.isDirectory()) return;
         File dst = new File(filesDir, "alas/rescued-config");
         dst.mkdirs();
@@ -142,13 +142,9 @@ final class AlasProot {
         if (fs == null) return;
         for (File f : fs) {
             String n = f.getName();
-            if (!f.isFile() || n.startsWith("template") || !n.endsWith(".json")) continue;
-            try {
-                Files.copy(f.toPath(), new File(dst, n).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                log("rescued ALAS config " + n);
-            } catch (IOException e) {
-                log("rescue " + n + ": " + e);
-            }
+            if (!f.isFile() || n.startsWith("template") || !(n.endsWith(".json") || n.equals("deploy.yaml"))) continue;
+            Files.copy(f.toPath(), new File(dst, n).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            log("rescued ALAS config " + n);
         }
     }
 
@@ -201,6 +197,7 @@ final class AlasProot {
 
     /** Clones ALAS (shallow) into Android/data; tries GitHub, then the ghproxy mirrors, twice each. */
     void pullAlas() throws Exception {
+        rescueAlasConfig(new File(extAlasDir, "config"));
         log("pulling ALAS from GitHub into " + extAlasDir);
         status.accept("Pulling ALAS from GitHub...");
         int code = -1;
@@ -264,6 +261,7 @@ final class AlasProot {
             deleteTree(tmp);
             throw new IOException("压缩包内没有找到 gui.py（需要 AzurLaneAutoScript 源码包）");
         }
+        rescueAlasConfig(new File(extAlasDir, "config"));
         clearDir(extAlasDir);
         extAlasDir.mkdirs();
         copyTree(root, extAlasDir);
@@ -345,7 +343,7 @@ final class AlasProot {
         if (fs != null) {
             for (File f : fs) {
                 String n = f.getName();
-                if (n.startsWith("template") || !n.endsWith(".json")) continue;
+                if (n.startsWith("template") || !(n.endsWith(".json") || n.equals("deploy.yaml"))) continue;
                 File target = new File(cfg, n);
                 // never overwrite a config ALAS is using: the user's edits (and ALAS's own saves)
                 // live in extAlasDir/config and must survive app restarts
@@ -356,7 +354,10 @@ final class AlasProot {
             }
         }
         if (!gotAlasJson && !new File(cfg, "alas.json").exists()) {
-            Files.copy(new File(seed, "alas.json").toPath(), new File(cfg, "alas.json").toPath());
+            // The release rootfs still ships the old guest's MaaTouch defaults.
+            try (InputStream in = ctx.getAssets().open("alas.json")) {
+                Files.copy(in, new File(cfg, "alas.json").toPath());
+            }
             log("seeded alas.json");
         }
         if (!new File(cfg, "deploy.yaml").exists()) {

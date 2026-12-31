@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import android.content.Context;
 import android.graphics.Canvas;

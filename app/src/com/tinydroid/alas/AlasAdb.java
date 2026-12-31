@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -76,7 +76,7 @@ final class AlasAdb implements AutoCloseable {
         Packet p = new Packet();
         p.cmd = b.getInt(); p.arg0 = b.getInt(); p.arg1 = b.getInt();
         p.len = b.getInt(); p.crc = b.getInt(); int magic = b.getInt();
-        if (magic != ~p.cmd) throw new IOException("bad adb packet");
+        if (magic != ~p.cmd || p.len < 0 || p.len > 1024 * 1024) throw new IOException("bad adb packet");
         p.data = new byte[p.len];
         readFully(p.data);
         return p;
@@ -98,30 +98,33 @@ final class AlasAdb implements AutoCloseable {
     }
 
     String shell(String cmd, int timeoutMs) throws IOException {
+        String text = new String(request("shell:" + cmd, timeoutMs, 1024 * 1024), StandardCharsets.UTF_8);
+        return text.replace("\r\n", "\n");
+    }
+
+    byte[] screenshot() throws IOException {
+        return request("exec:screencap -p", 4000, 8 * 1024 * 1024);
+    }
+
+    private byte[] request(String service, int timeoutMs, int limit) throws IOException {
         int id = nextId++;
         sock.setSoTimeout(timeoutMs);
-        send(A_OPEN, id, 0, ("shell:" + cmd + "\0").getBytes(StandardCharsets.UTF_8));
+        send(A_OPEN, id, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
         ByteArrayOutputStream acc = new ByteArrayOutputStream();
-        int remote = 0;
         while (true) {
             Packet p = read();
-            if (p.cmd == A_OKAY) {
-                remote = p.arg0;
-            } else if (p.cmd == A_WRTE) {
+            if (p.arg1 != id) throw new IOException("unexpected adb stream");
+            if (p.cmd == A_WRTE) {
+                if (acc.size() + p.len > limit) throw new IOException("adb response too large");
                 acc.write(p.data);
                 send(A_OKAY, id, p.arg0, null);
             } else if (p.cmd == A_CLSE) {
                 send(A_CLSE, id, p.arg0, null);
-                break;
+                return acc.toByteArray();
+            } else if (p.cmd != A_OKAY) {
+                throw new IOException("unexpected adb command");
             }
         }
-        // drop the guest linker's "WARNING: linker: ..." noise lines
-        StringBuilder out = new StringBuilder();
-        for (String line : acc.toString("UTF-8").split("\n")) {
-            if (line.startsWith("WARNING: linker")) continue;
-            out.append(line).append('\n');
-        }
-        return out.toString();
     }
 
     String shellTrim(String cmd) throws IOException {

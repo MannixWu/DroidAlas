@@ -1,4 +1,4 @@
-package com.droidbox.app;
+package com.tinydroid.alas;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -16,8 +16,6 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -45,7 +43,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** ALAS · Droidbox: hangar page (live guest preview + scheduler control), ALAS WebUI page, settings page. */
+/** TinyAlas: hangar page (live guest preview + scheduler control), ALAS WebUI page, settings page. */
 public final class AlasActivity extends Activity {
     static final String HOST = "127.0.0.1";
     static final int ADB_PORT = 5566;
@@ -69,6 +67,7 @@ public final class AlasActivity extends Activity {
     private int tab;
     private ValueCallback<Uri[]> pendingFileChooser;
     private static final int REQ_FILE_CHOOSER = 4001;
+    private static final int REQ_GAME = 4003;
     private static final int REQ_ALAS_IMPORT = 4002;
 
     // hangar page widgets
@@ -109,12 +108,6 @@ public final class AlasActivity extends Activity {
     private static final long WD_WINDOW_MS = 15 * 60_000L;
     private static final int WD_ESCALATE_HITS = 3;
     private static final long WD_ESCALATE_COOLDOWN_MS = 5 * 60_000L;
-    // guest sound: muted unless the control screen (GuestScreen) is open
-    private volatile int guestVolState = -1;   // -1 unknown, 0 muted, 1 audible
-    private volatile boolean guestVolBusy;
-    private int guestRestoreVol = 12;
-    private long guestVolAt;
-
     // hangar log auto-scroll toggle placed in the tab row
     private TextView logAutoBtn;
     private boolean logFollow = true;
@@ -141,33 +134,26 @@ public final class AlasActivity extends Activity {
     private int webZoom = 100;
 
     // guest display + navigation keys (persisted)
-    private static final String KEY_RES = "guest_res", KEY_NAV_HANGAR = "nav_hangar", KEY_NAV_GUEST = "nav_guest";
+    private static final String KEY_NAV_HANGAR = "nav_hangar", KEY_NAV_GUEST = "nav_guest";
     private static final String KEY_LOG_NODATE = "log_no_date";
     private static final String KEY_LOG_FOLLOW = "log_follow";
     private static final String KEY_AUTO_START = "auto_start", KEY_WATCHDOG = "watchdog";
     private static final String KEY_KEEP_AUDIO = KeepAliveService.KEY_AUDIO, KEY_KEEP_OVERLAY = KeepAliveService.KEY_OVERLAY;
-    private static final String RES_DEFAULT = "1280x720";
-    private static final String[] RES_VALUES = {"1280x720", "1600x900", "1920x1080", "720x1280", "1080x1920"};
-    private static final String[] RES_NAMES = {"1280×720 横屏（默认）", "1600×900 横屏", "1920×1080 横屏", "720×1280 竖屏", "1080×1920 竖屏"};
     private static final String[] NAV_GUEST_KEYS = {"float", "dock", "off"};
     private static final String[] NAV_GUEST_NAMES = {"悬浮窗", "侧边栏", "关闭"};
-    private String guestRes = RES_DEFAULT;
     private boolean navHangar = true;
     private String navGuest = "float";
     private LinearLayout quickNav;
-    private TextView setRes, setNavGuest;
+    private TextView setNavGuest;
 
     private volatile boolean busy;
     private volatile boolean ready;
-    private volatile boolean settingsOpen;
-    private boolean asked;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         android.content.SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         webMode = sp.getString(KEY_MODE, "auto");
         webZoom = sp.getInt(KEY_ZOOM, 100);
-        guestRes = sp.getString(KEY_RES, RES_DEFAULT);
         navHangar = sp.getBoolean(KEY_NAV_HANGAR, true);
         navGuest = sp.getString(KEY_NAV_GUEST, "float");
         logNoDate = sp.getBoolean(KEY_LOG_NODATE, false);
@@ -177,10 +163,9 @@ public final class AlasActivity extends Activity {
         keepAudio = sp.getBoolean(KEY_KEEP_AUDIO, false);
         keepOverlay = sp.getBoolean(KEY_KEEP_OVERLAY, false);
         guest = new Guest(this);
-        guest.serve();
         buildShell();
         KeepAliveService.sync(this);
-        requestPermissions(Guest.PERMISSIONS, 1);
+        startAll();
     }
 
     // ------------------------------------------------------------------ shell
@@ -292,23 +277,6 @@ public final class AlasActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ hangar page
-
-    /** 16:9 SurfaceView showing the guest screen through Native's display socket. */
-    static final class PreviewView extends SurfaceView implements SurfaceHolder.Callback {
-        PreviewView(Context c) {
-            super(c);
-            getHolder().addCallback(this);
-        }
-        @Override protected void onMeasure(int wSpec, int hSpec) {
-            int w = MeasureSpec.getSize(wSpec);
-            setMeasuredDimension(w, Math.round(w * 9f / 16f));
-        }
-        @Override public void surfaceCreated(SurfaceHolder h) {}
-        @Override public void surfaceChanged(SurfaceHolder h, int format, int w, int hh) {
-            Native.surface(h.getSurface(), w, hh);
-        }
-        @Override public void surfaceDestroyed(SurfaceHolder h) { Native.surface(null, 0, 0); }
-    }
 
     private TextView navIcon(String glyph, String desc, View.OnClickListener l) {
         TextView t = new TextView(this);
@@ -626,13 +594,13 @@ public final class AlasActivity extends Activity {
         FrameLayout pv = new FrameLayout(this);
         pv.setBackground(round(0xFF0A0E12, dp(14), C_LINE, dp(1)));
         pv.setClipToOutline(true);
-        PreviewView surface = new PreviewView(this);
+        FrameView surface = new FrameView(this, false);
         pv.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         previewOverlay = tv("正在接入画面…", 14, C_MUTED, false);
         previewOverlay.setGravity(Gravity.CENTER);
         pv.addView(previewOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pv.setOnClickListener(v -> {
-            if (ready && Native.state() != 0) startActivity(new Intent(this, GuestScreen.class));
+            if (ready && Guest.running()) startActivity(new Intent(this, GuestScreen.class));
             else appendLog("环境还没就绪");
         });
 
@@ -941,7 +909,7 @@ public final class AlasActivity extends Activity {
                 "}" +
                 "return z;})()";
         try {
-            web.evaluateJavascript(js, v -> android.util.Log.i("alas-droidbox",
+            web.evaluateJavascript(js, v -> android.util.Log.i("tinyalas",
                     "web zoom " + webZoom + "% desktop=" + isDesktopMode() + " -> " + v));
         } catch (Exception ignored) {}
         // A second pass a moment later, in case the page was still laying out.
@@ -955,7 +923,12 @@ public final class AlasActivity extends Activity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_MODE, mode).apply();
         refreshWebLabels();
         applyWebDisplay();
-        if (webLoaded && web != null) web.reload();
+        if (web == null) return;
+        if (webLoaded) web.reload();
+        else {
+            webLoaded = true;
+            web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+        }
     }
 
     private void setWebZoom(int z) {
@@ -966,11 +939,6 @@ public final class AlasActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ guest resolution & nav keys
-
-    private String guestResName() {
-        for (int i = 0; i < RES_VALUES.length; i++) if (RES_VALUES[i].equals(guestRes)) return RES_NAMES[i];
-        return RES_NAMES[0];
-    }
 
     private String navGuestName() {
         for (int i = 0; i < NAV_GUEST_KEYS.length; i++) if (NAV_GUEST_KEYS[i].equals(navGuest)) return NAV_GUEST_NAMES[i];
@@ -989,7 +957,6 @@ public final class AlasActivity extends Activity {
 
     private void refreshSettingsLabels() {
         if (setAlasSrc != null) setAlasSrc.setText(alasStateText());
-        if (setRes != null) setRes.setText(guestResName());
         if (setNavGuest != null) setNavGuest.setText(navGuestName());
         if (swDesktop != null) swDesktop.setChecked(isDesktopMode());
         if (swNavHangar != null) swNavHangar.setChecked(navHangar);
@@ -1149,46 +1116,6 @@ public final class AlasActivity extends Activity {
         jumpAppDetails();
     }
 
-    // ------------------------------------------------------------------ guest sound
-
-    /**
-     * The guest's sound is only let through while the control screen is in front (GuestScreen.visible).
-     * Droidbox plays the guest audio in this app's process; we mute it inside the guest instead
-     * (guest media stream volume 0), so nothing is heard on the hangar / ALAS / settings tabs.
-     */
-    private void syncGuestVolume() {
-        if (Native.state() == 0) { guestVolState = -1; return; }
-        if (!ready) return;                       // the guest resets its volumes once boot finishes
-        int want = GuestScreen.visible ? 1 : 0;
-        long now = System.currentTimeMillis();
-        // re-assert the mute every 20 s in case something in the guest raised the volume again
-        if (want == guestVolState && (want == 1 || now - guestVolAt < 20000)) return;
-        if (guestVolBusy || now - guestVolAt < 1200) return;
-        guestVolBusy = true;
-        guestVolAt = now;
-        new Thread(() -> {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 4000)) {
-                if (want == 0) {
-                    String v = adb.shellTrim("settings get system volume_music_speaker");
-                    try {
-                        int x = Integer.parseInt(v.trim());
-                        if (x > 0) guestRestoreVol = Math.min(15, x);
-                    } catch (Exception ignored) { }
-                    adb.shell("cmd media_session volume --stream 3 --set 0");
-                } else {
-                    adb.shell("cmd media_session volume --stream 3 --set " + Math.max(1, guestRestoreVol));
-                }
-                guestVolState = want;
-                android.util.Log.i("alas-droidbox", "guest-vol " + (want == 0 ? "muted" : "unmuted to " + guestRestoreVol));
-            } catch (Throwable t) {
-                // guest adb not ready yet; the next tick tries again
-                android.util.Log.i("alas-droidbox", "guest-vol: " + t);
-            } finally {
-                guestVolBusy = false;
-            }
-        }, "guest-vol").start();
-    }
-
     // ------------------------------------------------------------------ watchdog
 
     /** 看门狗：调度器应该运行时却是 idle / 控制台没响应 → 自动拉起。每 30 秒一轮。 */
@@ -1290,7 +1217,33 @@ public final class AlasActivity extends Activity {
 
     // ------------------------------------------------------------------ diagnostics export
 
-    /** Packs ALAS log txt files + log/error screenshots + the app log into Download/DroidAlas-logs-*.zip */
+    // MediaStore handles filename collisions without granting access to other downloads.
+    private interface DownloadWriter { void write(java.io.OutputStream out) throws IOException; }
+
+    private void saveDownload(String name, String mime, DownloadWriter writer) throws IOException {
+        android.content.ContentResolver resolver = getContentResolver();
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("无法创建下载文件");
+        boolean done = false;
+        try {
+            try (java.io.OutputStream out = resolver.openOutputStream(uri)) {
+                if (out == null) throw new IOException("无法写入下载文件");
+                writer.write(out);
+            }
+            values.clear();
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+            if (resolver.update(uri, values, null, null) != 1) throw new IOException("无法保存下载文件");
+            done = true;
+            ui.post(() -> Toast.makeText(this, "已保存到下载目录 " + name, Toast.LENGTH_SHORT).show());
+        } finally {
+            if (!done) resolver.delete(uri, null, null);
+        }
+    }
+
     private void exportDiagnostics() {
         if (proot == null || !proot.alasInstalled()) { appendLog("ALAS 源码还没就绪"); return; }
         appendLog("正在打包日志和截图…");
@@ -1298,24 +1251,22 @@ public final class AlasActivity extends Activity {
         new Thread(() -> {
             try {
                 java.io.File dir = new java.io.File(proot.alasDir(), "log");
-                java.io.File outDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
-                if (!outDir.exists()) outDir.mkdirs();
-                String stamp = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date());
-                java.io.File out = new java.io.File(outDir, "DroidAlas-logs-" + stamp + ".zip");
+                String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+                String name = "TinyAlas-logs-" + stamp + ".zip";
                 int[] count = {0};
-                try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(
-                        new java.io.BufferedOutputStream(new java.io.FileOutputStream(out)))) {
-                    java.io.File[] fs = dir.listFiles();
-                    if (fs != null) for (java.io.File f : fs) {
-                        if (f.isFile() && f.getName().endsWith(".txt")) { zipAdd(zos, f, f.getName()); count[0]++; }
+                saveDownload(name, "application/zip", out -> {
+                    try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(
+                            new java.io.BufferedOutputStream(out))) {
+                        java.io.File[] fs = dir.listFiles();
+                        if (fs != null) for (java.io.File f : fs) {
+                            if (f.isFile() && f.getName().endsWith(".txt")) { zipAdd(zos, f, f.getName()); count[0]++; }
+                        }
+                        zipDir(zos, new java.io.File(dir, "error"), "error", count);
+                        zipAddText(zos, appLog, "app_log.txt");
+                        count[0]++;
                     }
-                    zipDir(zos, new java.io.File(dir, "error"), "error", count);
-                    zipAddText(zos, appLog, "app_log.txt");
-                    count[0]++;
-                }
-                appendLog("已导出 " + out.getAbsolutePath() + "（" + count[0] + " 个文件）");
-                final String msg = "已保存到 下载/" + out.getName();
-                ui.post(() -> Toast.makeText(AlasActivity.this, msg, Toast.LENGTH_LONG).show());
+                });
+                appendLog("已导出 " + name + "（" + count[0] + " 个文件）");
             } catch (Throwable t) {
                 appendLog("导出失败: " + t);
             }
@@ -1372,9 +1323,9 @@ public final class AlasActivity extends Activity {
                 org.json.JSONObject emu = root.getJSONObject("Alas").getJSONObject("Emulator");
                 emu.put("Serial", HOST + ":" + ADB_PORT);
                 emu.put("ScreenshotMethod", "ADB");
-                emu.put("ControlMethod", "MaaTouch");
+                emu.put("ControlMethod", "ADB");
                 java.nio.file.Files.write(f.toPath(), root.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                appendLog("已把 ADB 地址 " + HOST + ":" + ADB_PORT + " 写入 ALAS 配置（截图 ADB / 操控 MaaTouch）");
+                appendLog("已把 ADB 地址 " + HOST + ":" + ADB_PORT + " 写入 ALAS 配置（截图 ADB / 操控 ADB）");
                 appendLog("调度器正在运行时，停止后重新开始挂机才会用新地址。");
                 ui.post(this::refreshSettingsLabels);
                 if (webLoaded) ui.post(this::reloadWebPage);
@@ -1397,28 +1348,6 @@ public final class AlasActivity extends Activity {
         if (quickNav != null) quickNav.setVisibility(navHangar ? View.VISIBLE : View.GONE);
     }
 
-    private void pickRes() {
-        int cur = 0;
-        for (int i = 0; i < RES_VALUES.length; i++) if (RES_VALUES[i].equals(guestRes)) cur = i;
-        new AlertDialog.Builder(this).setTitle("客机分辨率")
-                .setSingleChoiceItems(RES_NAMES, cur, (d, which) -> {
-                    d.dismiss();
-                    setGuestResValue(RES_VALUES[which]);
-                })
-                .setNegativeButton("取消", null).show();
-    }
-
-    private void setGuestResValue(String value) {
-        if (value.equals(guestRes)) return;
-        guestRes = value;
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_RES, guestRes).apply();
-        refreshSettingsLabels();
-        new AlertDialog.Builder(this).setTitle("客机分辨率")
-                .setMessage("已设为 " + guestResName() + "，需要重启客机后生效。")
-                .setNegativeButton("稍后", null)
-                .setPositiveButton("立即重启", (d, w) -> restartGuest()).show();
-    }
-
     private void pickNavGuest() {
         int cur = 0;
         for (int i = 0; i < NAV_GUEST_KEYS.length; i++) if (NAV_GUEST_KEYS[i].equals(navGuest)) cur = i;
@@ -1433,9 +1362,8 @@ public final class AlasActivity extends Activity {
     }
 
     private void sendGuestKey(int code) {
-        if (Native.state() == 0) { appendLog("客机还没启动"); return; }
-        Native.key(KeyEvent.ACTION_DOWN, code, 0, 0, 0);
-        Native.key(KeyEvent.ACTION_UP, code, 0, 0, 0);
+        if (!Guest.running()) { appendLog("客机还没启动"); return; }
+        FrameBus.key(this, code);
     }
 
     private void refreshWebLabels() {
@@ -1485,13 +1413,10 @@ public final class AlasActivity extends Activity {
                 byte[] bytes = meta.contains(";base64")
                         ? android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
                         : java.net.URLDecoder.decode(payload, "UTF-8").getBytes("UTF-8");
-                java.io.File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
-                if (!dir.exists()) dir.mkdirs();
                 if (name == null || name.isEmpty()) name = "alas.json";
-                java.io.File out = new java.io.File(dir, name.replaceAll("[\\\\/:*?\"<>|]", "_"));
-                try (java.io.FileOutputStream fo = new java.io.FileOutputStream(out)) { fo.write(bytes); }
-                appendLog("已保存 " + out.getAbsolutePath());
-                ui.post(() -> Toast.makeText(AlasActivity.this, "已保存到 下载/" + out.getName(), Toast.LENGTH_SHORT).show());
+                String file = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+                saveDownload(file, "application/octet-stream", out -> out.write(bytes));
+                appendLog("已保存 " + file);
             } catch (Exception e) {
                 appendLog("保存失败: " + e);
             }
@@ -1499,6 +1424,16 @@ public final class AlasActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == REQ_GAME) {
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                new AlertDialog.Builder(this).setTitle("导入游戏 APK")
+                        .setMessage("将替换当前挂载的 APK 并重启 TinyDroid。客机数据保留。请先停止调度器，只选择可信的单文件 APK。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("导入并重启", (dialog, which) -> restartGuest(uri)).show();
+            }
+            return;
+        }
         if (req == REQ_ALAS_IMPORT) {
             if (res == Activity.RESULT_OK && data != null && data.getData() != null) {
                 onAlasImportPicked(data.getData());
@@ -1628,16 +1563,19 @@ public final class AlasActivity extends Activity {
 
         // ---- 客机
         LinearLayout guest = card();
-        guest.addView(tv("客机", 13, C_MUTED, true));
-        Kv gr = kv("分辨率", guestResName());
-        setRes = gr.value;
-        gr.value.setTextColor(C_ACCENT);
-        gr.root.setOnClickListener(v -> pickRes());
-        guest.addView(gr.root, rowParams());
+        guest.addView(tv("TinyDroid", 13, C_MUTED, true));
+        guest.addView(kv("FrameBus", "1280×720 横屏").root, rowParams());
+        guest.addView(kv("国服交互 / 空闲上限", "30 / 15 FPS").root, rowParams());
+        guest.addView(btn("导入游戏 APK", C_CARD2, C_TEXT, v -> {
+            if (busy) { Toast.makeText(this, "请等待启动完成", Toast.LENGTH_SHORT).show(); return; }
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/vnd.android.package-archive");
+            startActivityForResult(i, REQ_GAME);
+        }), rowParams());
         LinearLayout gRow = new LinearLayout(this);
         gRow.setOrientation(LinearLayout.HORIZONTAL);
         Button full = btn("查看客机画面", C_CARD2, C_TEXT, v -> {
-            if (ready && Native.state() != 0) startActivity(new Intent(this, GuestScreen.class));
+            if (ready && Guest.running()) startActivity(new Intent(this, GuestScreen.class));
             else appendLog("环境还没就绪");
         });
         Button restart = btn("重启客机", C_CARD2, C_TEXT, v -> confirmRestart());
@@ -1660,7 +1598,7 @@ public final class AlasActivity extends Activity {
         LinearLayout.LayoutParams pcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         pcp.topMargin = dp(10);
         cfg.addView(pushCfg, pcp);
-        TextView cfgHint = tv("写入 Serial = 127.0.0.1:5566、截图方式 ADB、操控方式 MaaTouch；调度器正在运行时，停止后重新开始挂机才会用新地址。", 11, C_MUTED, false);
+        TextView cfgHint = tv("写入 Serial = 127.0.0.1:5566、截图方式 ADB、操控方式 ADB；调度器正在运行时，停止后重新开始挂机才会用新地址。", 11, C_MUTED, false);
         cfgHint.setPadding(0, dp(6), 0, 0);
         cfg.addView(cfgHint);
         addCard(page, cfg);
@@ -1702,7 +1640,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.3").root, rowParams());
+        about.addView(kv("版本", "0.6.3-tiny").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 
@@ -1721,7 +1659,6 @@ public final class AlasActivity extends Activity {
             pollDashboard();
             if (logTabAlasSel) renderAlasLog();
             runWatchdog();
-            syncGuestVolume();
             ui.postDelayed(this, 1000);
         }
     };
@@ -1790,7 +1727,11 @@ public final class AlasActivity extends Activity {
     }
 
     private void refreshStates() {
-        boolean guestUp = Native.state() != 0;
+        boolean guestUp = Guest.running();
+        if (!guestUp && ready && !busy) {
+            ready = false;
+            appendLog(guest.failure());
+        }
         boolean sched = "running".equals(schedWeb);
         String schedText = sched ? "运行中" : "已停止";
         if (pill != null) {
@@ -1806,7 +1747,10 @@ public final class AlasActivity extends Activity {
         if (setAlasSrc != null) setAlasSrc.setText(alasStateText());
         if (setGuest != null) setGuest.setText(guestUp ? "运行中" : "未启动");
         if (setSched != null) { setSched.setText(schedText); setSched.setTextColor(sched ? C_ACCENT : C_TEXT); }
-        if (previewOverlay != null) previewOverlay.setVisibility(guestUp && ready ? View.GONE : View.VISIBLE);
+        if (previewOverlay != null) {
+            previewOverlay.setText(busy ? "正在接入画面…" : "请在设置中重启 TinyDroid");
+            previewOverlay.setVisibility(guestUp && ready ? View.GONE : View.VISIBLE);
+        }
         if (btnStart != null) { btnStart.setEnabled(ready && !sched); btnStart.setAlpha(ready && !sched ? 1f : 0.45f); }
         if (btnStop != null) { btnStop.setEnabled(sched); btnStop.setAlpha(sched ? 1f : 0.45f); }
     }
@@ -1867,44 +1811,18 @@ public final class AlasActivity extends Activity {
             if (buf.length() > 60000) buf.delete(0, 30000);
             if (alas == logTabAlasSel) renderLog();
         });
-        android.util.Log.i("alas-droidbox", s);
+        android.util.Log.i("tinyalas", s);
     }
 
     // ------------------------------------------------------------------ boot flow
 
-    private void explainLimit() {
-        String how = Build.VERSION.SDK_INT >= 34
-                ? "Turn on \"Disable child process restrictions\" in developer options, then come back.\n\nDeveloper options: Settings > About phone > tap build number 7 times."
-                : "This Android version has no switch. With a computer:\n\nadb shell settings put global settings_enable_monitor_phantom_procs false";
-        new AlertDialog.Builder(this).setTitle("One setting first")
-                .setMessage("Android inside has about 60 processes and the phone ends an app's processes past 32.\n\n" + how)
-                .setCancelable(false)
-                .setPositiveButton("Open settings", (d, w) -> {
-                    settingsOpen = true;
-                    boolean there = Settings.Global.getInt(getContentResolver(), Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) != 0;
-                    startActivity(new Intent(there ? Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS : Settings.ACTION_DEVICE_INFO_SETTINGS));
-                })
-                .setNegativeButton("Start anyway", (d, w) -> startAll()).show();
-    }
-
     @Override protected void onResume() {
         super.onResume();
         android.content.SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        guestRes = sp.getString(KEY_RES, RES_DEFAULT);
         navHangar = sp.getBoolean(KEY_NAV_HANGAR, true);
         navGuest = sp.getString(KEY_NAV_GUEST, "float");
         refreshSettingsLabels();
         if (quickNav != null) quickNav.setVisibility(navHangar ? View.VISIBLE : View.GONE);
-        if (!settingsOpen) return;
-        settingsOpen = false;
-        if (guest.limited()) explainLimit(); else startAll();
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
-        super.onRequestPermissionsResult(code, names, results);
-        if (asked) return;
-        asked = true;
-        if (guest.limited()) explainLimit(); else startAll();
     }
 
     private void startAll() {
@@ -1925,122 +1843,24 @@ public final class AlasActivity extends Activity {
     }
 
     private void bootGuest() throws Exception {
-        if (Native.state() == 0) {
-            appendLog("解包 / 启动客机…");
-            guest.install(p -> appendLog("解包客机 " + p + "%"));
-            startGuestProcess();
-        } else {
-            appendLog("客机已在运行");
+        appendLog("正在启动 TinyDroid · FrameBus 1280×720");
+        guest.start();
+        long deadline = android.os.SystemClock.elapsedRealtime() + 90000;
+        IOException last = null;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (!Guest.running()) throw new IOException(guest.failure());
+            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 2500)) {
+                if ("tinydroid".equals(adb.shellTrim("getprop ro.product.device"))
+                        && "1".equals(adb.shellTrim("getprop sys.boot_completed"))
+                        && new java.io.File(Guest.bus(this), "input.sock").exists()
+                        && Guest.running()) {
+                    appendLog("TinyDroid 已就绪，ADB " + HOST + ":" + ADB_PORT);
+                    return;
+                }
+            } catch (IOException e) { last = e; }
+            Thread.sleep(500);
         }
-        waitBoot();
-        configureGuest();
-    }
-
-    private void startGuestProcess() throws IOException {
-        int[] res = parseRes(guestRes);
-        int width = res[0], height = res[1];
-        int dpi = guestDpi(width, height);
-        int fps = Math.round(getDisplay().getRefreshRate());
-        appendLog("客机分辨率 " + width + "×" + height + " @ " + dpi + " dpi");
-        guest.writeScript(width, height, dpi, fps, true);
-        LinkerPatch.apply(guest.root);
-        if (!guest.start()) appendLog("客机启动失败: " + tail(guest.log));
-    }
-
-    private static int[] parseRes(String s) {
-        try {
-            String[] p = s.toLowerCase(Locale.US).split("x");
-            int w = Integer.parseInt(p[0].trim()), h = Integer.parseInt(p[1].trim());
-            if (w >= 240 && h >= 240 && w <= 4096 && h <= 4096) return new int[] { w, h };
-        } catch (Exception ignored) { }
-        return new int[] { 1280, 720 };
-    }
-
-    /** Keeps the same logical size as the phone's own screen at the chosen guest resolution. */
-    private int guestDpi(int width, int height) {
-        android.graphics.Rect size = getWindowManager().getMaximumWindowMetrics().getBounds();
-        int phoneDpi = getResources().getConfiguration().densityDpi;
-        int phoneMin = Math.min(size.width(), size.height());
-        int guestMin = Math.min(width, height);
-        if (phoneMin <= 0) return 160;
-        return Math.max(60, Math.round(phoneDpi * (float) guestMin / phoneMin));
-    }
-
-    private static String tail(java.io.File f) {
-        try {
-            String s = new String(java.nio.file.Files.readAllBytes(f.toPath())).trim();
-            return s.substring(Math.max(0, s.length() - 500));
-        } catch (IOException e) { return ""; }
-    }
-
-    private void waitBoot() throws Exception {
-        long deadline = System.currentTimeMillis() + 240_000;
-        int n = 0;
-        Exception last = null;
-        while (System.currentTimeMillis() < deadline) {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 4000)) {
-                String boot = adb.shellTrim("getprop sys.boot_completed");
-                n++;
-                if ("1".equals(boot)) { appendLog("客机已开机"); return; }
-                if (n % 6 == 0) appendLog("等待客机开机…");
-            } catch (Exception e) { last = e; }
-            Thread.sleep(2000);
-        }
-        throw new IOException("等待客机启动超时 " + (last == null ? "" : last));
-    }
-
-    private static final String[] GUEST_SETTINGS = {
-            "settings put system screen_off_timeout 2147483647",
-            "settings put global stay_on_while_plugged_in 7",
-            "settings put global captive_portal_mode 0",
-            "settings put global captive_portal_http_url http://connect.rom.miui.com/generate_204",
-            "settings put global captive_portal_https_url https://connect.rom.miui.com/generate_204",
-            "settings put global captive_portal_fallback_url http://connect.rom.miui.com/generate_204",
-            "settings put global captive_portal_other_fallback_urls https://connect.rom.miui.com/generate_204",
-    };
-
-    private boolean isNetworkValidated() {
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 6000)) {
-            return adb.shellTrim("dumpsys connectivity | grep -m1 -o 'everValidated{true}'").contains("everValidated{true}");
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private boolean waitValidated(long ms) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + ms;
-        while (System.currentTimeMillis() < deadline) {
-            if (isNetworkValidated()) return true;
-            Thread.sleep(3000);
-        }
-        return isNetworkValidated();
-    }
-
-    /** Applies the guest settings; if the network is not validated yet, restarts the guest so they take effect. */
-    private void configureGuest() throws Exception {
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 8000)) {
-            for (String s : GUEST_SETTINGS) adb.shell(s);
-        }
-        if (waitValidated(6000)) {
-            appendLog("客机网络已验证");
-            return;
-        }
-        appendLog("网络尚未通过验证，重启客机使设置生效…");
-        guest.stop();
-        for (int i = 0; i < 40 && Native.state() != 0; i++) Thread.sleep(500);
-        startGuestProcess();
-        waitBoot();
-        if (waitValidated(90_000)) {
-            appendLog("客机网络已验证");
-            return;
-        }
-        appendLog("仍未通过验证，重启客机 networkstack…");
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 8000)) {
-            String pid = adb.shellTrim("ps -A -o PID,ARGS | grep com.android.networkstack.process | grep -v grep | awk '{print $1}' | head -1");
-            if (!pid.isEmpty()) adb.shell("kill " + pid);
-        }
-        if (waitValidated(120_000)) appendLog("客机网络已验证");
-        else appendLog("客机网络验证超时（继续）");
+        throw new IOException("TinyDroid 启动超时，请检查本机 5566 端口和客机日志", last);
     }
 
     private AlasProot ensureProot() {
@@ -2049,7 +1869,6 @@ public final class AlasActivity extends Activity {
     }
 
     private void startAlasServices() {
-        guestVolState = -1;                       // boot finished: apply the sound rule again
         ready = true;
         ui.post(this::refreshStates);
         try {
@@ -2114,7 +1933,7 @@ public final class AlasActivity extends Activity {
     }
 
     private void pickAlasPackage() {
-        if (alasBusy) return;
+        if (alasBusy || busy) return;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
@@ -2167,7 +1986,12 @@ public final class AlasActivity extends Activity {
     }
 
     private void reloadWebPage() {
-        if (webLoaded && web != null) web.reload();
+        if (web == null) return;
+        if (webLoaded) web.reload();
+        else {
+            webLoaded = true;
+            web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+        }
     }
 
     // ------------------------------------------------------------------ hangar actions
@@ -2267,28 +2091,30 @@ public final class AlasActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("重启客机")
                 .setMessage("将停止客机并重新启动（游戏进程会被关闭，数据保留）。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("重启", (d, w) -> restartGuest()).show();
+                .setPositiveButton("重启", (d, w) -> restartGuest(null)).show();
     }
 
-    private void restartGuest() {
-        if (busy) return;
+    private void restartGuest(Uri apk) {
+        if (busy || alasBusy) return;
+        if ("running".equals(schedWeb)) {
+            Toast.makeText(this, "请先停止 ALAS 调度器", Toast.LENGTH_SHORT).show();
+            return;
+        }
         busy = true;
-        appendLog("重启客机…");
+        appendLog(apk == null ? "重启 TinyDroid…" : "正在导入 APK…");
         new Thread(() -> {
             try {
-                if (proot != null) proot.stopScheduler();
+                if (apk != null) appendLog("已导入 " + guest.importGame(apk));
                 ready = false;
-                guestVolState = -1;
                 ui.post(this::refreshStates);
                 guest.stop();
-                for (int i = 0; i < 30 && Native.state() != 0; i++) Thread.sleep(500);
-                startGuestProcess();
-                waitBoot();
-                configureGuest();
-                ready = true;
-                appendLog("客机已重启");
+                bootGuest();
+                if (proot == null || !proot.webuiAlive()) startAlasServices();
+                else ready = true;
+                appendLog("TinyDroid 已重启");
             } catch (Throwable t) {
-                appendLog("重启失败: " + t);
+                appendLog("操作失败: " + t);
+                ui.post(() -> Toast.makeText(this, t.toString(), Toast.LENGTH_LONG).show());
             } finally {
                 busy = false;
                 ui.post(this::refreshStates);
