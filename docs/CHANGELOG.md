@@ -1,8 +1,16 @@
-# 开发日志（按时间倒序的版本记录来自 outputs/ALAS-Droidbox-README.md）
+# 开发日志
 
-> 这是从 0.1.0 到 0.6.3 的逐版本记录，原始的内部 README。项目总览见仓库根目录的 [README.md](../README.md)。
+> 逐版本记录（0.1.0 起）。项目总览见仓库根目录的 [README.md](../README.md)。
 
 APK：`outputs/ALAS-Droidbox-0.1.0.apk`（约 1.24 GB，内含 droidbox 客机镜像 + ALAS rootfs）
+
+## 0.6.4（2027-01-01 12:07）
+
+**客机挂着过夜后 adbd 不响应 → 自动重开客机。** 现象：app 停在「正在启动环境…」，预览还是客机桌面，但 ALAS 日志一直 `failed to connect to '127.0.0.1:5566': Connection timed out`，4 分钟后 `启动失败: java.io.IOException: 等待客机启动超时`。
+
+- 原因：`bootGuest()` 只凭 `Native.state() != 0`（客机 `alive` 锁文件还在）就认定「客机已在运行」，然后 `waitBoot()` 干等 240 秒。实际上客机引擎进程还在、5566 端口也还在 LISTEN，但里面的 adbd 已经不 accept（socket 全是 CLOSE-WAIT），客机已经「假活」。
+- 修复：`Native.state() != 0` 时先用 `guestAdbAlive(9000)`（连 5566 跑 `echo ok`，最多等 9 秒）确认客机 adbd 还答不答话；不答就 `guest.stop()` → 等 `Native.state()` 归 0 → `startGuestProcess()` 重开客机，再走 `waitBoot()` / `configureGuest()`。
+- 真机验证：本机 0.6.4 覆盖安装后正常启动并自动开始挂机。手动遇到时也可以「设置 → 重启客机」或强停 app 后杀残留的 libdroidbox-engine 进程再开。
 
 ## 它做什么
 

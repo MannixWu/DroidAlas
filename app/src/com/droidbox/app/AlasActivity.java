@@ -1702,7 +1702,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.3").root, rowParams());
+        about.addView(kv("版本", "0.6.4").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 
@@ -1929,11 +1929,31 @@ public final class AlasActivity extends Activity {
             appendLog("解包 / 启动客机…");
             guest.install(p -> appendLog("解包客机 " + p + "%"));
             startGuestProcess();
+        } else if (!guestAdbAlive(9000)) {
+            // 客机进程还在，但它的 adbd 已经不响应了（挂着过夜后偶发）：别干等 4 分钟，直接重开客机
+            appendLog("客机没有响应，重新启动客机…");
+            guest.stop();
+            for (int i = 0; i < 30 && Native.state() != 0; i++) Thread.sleep(500);
+            startGuestProcess();
         } else {
             appendLog("客机已在运行");
         }
         waitBoot();
         configureGuest();
+    }
+
+    /** 客机的 adbd 还答不答话（不是只看进程在不在）。 */
+    private boolean guestAdbAlive(int ms) {
+        long deadline = System.currentTimeMillis() + ms;
+        while (System.currentTimeMillis() < deadline) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 2000)) {
+                adb.shellTrim("echo ok");
+                return true;
+            } catch (Exception ignored) {
+                try { Thread.sleep(1000); } catch (InterruptedException e) { return false; }
+            }
+        }
+        return false;
     }
 
     private void startGuestProcess() throws IOException {
