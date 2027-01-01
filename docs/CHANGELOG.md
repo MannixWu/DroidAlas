@@ -4,6 +4,13 @@
 
 APK：`outputs/ALAS-Droidbox-0.1.0.apk`（约 1.24 GB，内含 droidbox 客机镜像 + ALAS rootfs）
 
+## 0.6.6（2027-01-01 16:47）看门狗默认关；返回键只退后台；设置里加红色「退出应用」
+
+- 「掉线自动拉起」默认值 `true` → `false`（SharedPreferences 里已存过值的机器需手动关一下；本机已关）。
+- 返回键不再退出：`onBackPressed()` → `moveTaskToBack(true)`，退到后台继续挂机（tick、看门狗、音量规则都继续）；全屏操控页按返回仍然只退出操控页。
+- 设置页最底部（关于下面）新增红色按钮「退出应用」（`C_DANGER` 红底白字）：点了先弹确认框「将停止挂机并关闭客机与 ALAS 控制台，完全退出 DroidAlas。只想让它去后台继续挂机的话，按返回键就好。」→ 确认后停 tick、`proot.stopWebui()`、`guest.stop()`、等客机退出、停 KeepAliveService、`finishAndRemoveTask()` + `killProcess`。
+- 真机验证（0.6.6，versionCode 41）：启动后 `watchdog=false` 不再自动重开挂机；按返回键 → 回到桌面，app 进程还在（pid 不变）、日志无「退出」；设置最底部红色按钮 + 确认框正常；确认后 app 被杀、客机引擎 / python3 进程 0 个、5566/22267/22268 端口全部释放；重新打开一切正常。
+
 ## 0.6.5（2027-01-01 12:21）启动时自动挑空闲端口 + 每次启动都把端口写进 ALAS 配置
 
 - 端口不再是写死的常量，改成运行时三个字段：`adbPort`（客机 adbd，默认 5566）、`alasPort`（ALAS WebUI，默认 22267）、`ocrPort`（外挂 OCR，默认 22268）。

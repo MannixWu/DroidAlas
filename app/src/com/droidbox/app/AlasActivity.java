@@ -107,6 +107,7 @@ public final class AlasActivity extends Activity {
     private long watchdogAt;
     private int wdEmptyRounds;
     private boolean tickRunning;
+    private volatile boolean exiting;
     // watchdog escalation: several triggerings within a window -> kill the game, then restart ALAS
     private final java.util.ArrayList<Long> wdHits = new java.util.ArrayList<>();
     private long wdEscalateAt;
@@ -178,7 +179,7 @@ public final class AlasActivity extends Activity {
         logNoDate = sp.getBoolean(KEY_LOG_NODATE, false);
         logFollow = sp.getBoolean(KEY_LOG_FOLLOW, true);
         autoStart = sp.getBoolean(KEY_AUTO_START, false);
-        watchdog = sp.getBoolean(KEY_WATCHDOG, true);
+        watchdog = sp.getBoolean(KEY_WATCHDOG, false);
         keepAudio = sp.getBoolean(KEY_KEEP_AUDIO, false);
         keepOverlay = sp.getBoolean(KEY_KEEP_OVERLAY, false);
         guest = new Guest(this);
@@ -1802,9 +1803,19 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.5").root, rowParams());
+        about.addView(kv("版本", "0.6.6").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
+
+        // ---- 退出
+        LinearLayout quit = card();
+        Button exitBtn = btn("退出应用", C_DANGER, 0xFFFFFFFF, v -> confirmExit());
+        LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        quit.addView(exitBtn, qp);
+        TextView exitHint = tv("完全退出 DroidAlas：停止挂机、关闭客机和 ALAS 控制台。只想后台运行的话按返回键即可。", 11, C_MUTED, false);
+        exitHint.setPadding(0, dp(8), 0, 0);
+        quit.addView(exitHint);
+        addCard(page, quit);
 
         refreshWebLabels();
         refreshSettingsLabels();
@@ -1922,6 +1933,11 @@ public final class AlasActivity extends Activity {
     @Override protected void onStop() {
         super.onStop();
         // keep ticking: the watchdog and the ALAS page keep working while the app is in the background
+    }
+
+    /** 返回键只把应用退到后台（挂机继续），不退出；要完全退出用设置里的「退出应用」。 */
+    @Override public void onBackPressed() {
+        moveTaskToBack(true);
     }
 
     @Override protected void onDestroy() {
@@ -2427,5 +2443,37 @@ public final class AlasActivity extends Activity {
                 ui.post(this::refreshStates);
             }
         }, "alas-restart").start();
+    }
+
+    // ------------------------------------------------------------------ exit
+
+    private void confirmExit() {
+        new AlertDialog.Builder(this).setTitle("退出应用")
+                .setMessage("将停止挂机并关闭客机与 ALAS 控制台，完全退出 DroidAlas。\n\n只想让它去后台继续挂机的话，按返回键就好。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("退出", (d, w) -> exitApp())
+                .show();
+    }
+
+    private void exitApp() {
+        if (exiting) return;
+        exiting = true;
+        tickRunning = false;
+        ui.removeCallbacksAndMessages(null);
+        watchdog = false;
+        desiredRunning = false;
+        appendLog("正在退出应用…");
+        new Thread(() -> {
+            try { if (proot != null) proot.stopWebui(); } catch (Throwable ignored) { }
+            try { guest.stop(); } catch (Throwable ignored) { }
+            for (int i = 0; i < 24 && Native.state() != 0; i++) {
+                try { Thread.sleep(250); } catch (InterruptedException e) { break; }
+            }
+            try { stopService(new Intent(AlasActivity.this, KeepAliveService.class)); } catch (Throwable ignored) { }
+            ui.post(() -> {
+                finishAndRemoveTask();
+                android.os.Process.killProcess(android.os.Process.myPid());
+            });
+        }, "alas-exit").start();
     }
 }
