@@ -294,6 +294,36 @@ final class Guest {
                 + kill).getBytes());
     }
 
+    /** 客机 adbd 端口：系统 build.prop 里的 service.adb.tcp.port（引擎只让它听 127.0.0.1）。 */
+    int adbPort() {
+        try {
+            String s = new String(Files.readAllBytes(new File(root, "system/build.prop").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            for (String line : s.split("\n")) {
+                line = line.trim();
+                if (line.startsWith("service.adb.tcp.port=")) {
+                    try { return Integer.parseInt(line.substring("service.adb.tcp.port=".length()).trim()); } catch (NumberFormatException ignored) { }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return 5566;
+    }
+
+    /** 改客机 adbd 的端口（写进 build.prop，下次客机启动生效）。 */
+    boolean setAdbPort(int port) {
+        try {
+            File f = new File(root, "system/build.prop");
+            String s = new String(Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            String want = "service.adb.tcp.port=" + port;
+            String t = s.replaceAll("(?m)^service\\.adb\\.tcp\\.port=.*$", want);
+            if (!t.contains(want)) t = t + (t.endsWith("\n") ? "" : "\n") + want + "\n";
+            if (!t.equals(s)) Files.write(f.toPath(), t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return true;
+        } catch (Throwable e) {
+            Log.w("droidbox", "cannot change the guest ADB port", e);
+            return false;
+        }
+    }
+
     boolean start() {
         showDownloads();
         try {

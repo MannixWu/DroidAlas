@@ -48,9 +48,13 @@ import java.util.Locale;
 /** ALAS · Droidbox: hangar page (live guest preview + scheduler control), ALAS WebUI page, settings page. */
 public final class AlasActivity extends Activity {
     static final String HOST = "127.0.0.1";
-    static final int ADB_PORT = 5566;
-    static final int ALAS_PORT = 22267;
-    static final int OCR_PORT = 22268;
+    static final int ADB_PORT_DEFAULT = 5566;      // 客机 adbd（guest system/build.prop 的 service.adb.tcp.port）
+    static final int ALAS_PORT_DEFAULT = 22267;    // ALAS WebUI（deploy.yaml WebuiPort）
+    static final int OCR_PORT_DEFAULT = 22268;     // 外挂 OCR（deploy.yaml OcrServerPort / OcrClientAddress）
+    // 实际用的端口：每次启动时检测，被别的程序占着就自动换一个空端口，并写回 ALAS 配置
+    volatile int adbPort = ADB_PORT_DEFAULT;
+    volatile int alasPort = ALAS_PORT_DEFAULT;
+    volatile int ocrPort = OCR_PORT_DEFAULT;
 
     static final int C_BG = 0xFF0E1318, C_CARD = 0xFF171E25, C_CARD2 = 0xFF202A32,
             C_TEXT = 0xFFE8EDF2, C_MUTED = 0xFF8B98A6, C_ACCENT = 0xFF2EB3A5,
@@ -90,6 +94,7 @@ public final class AlasActivity extends Activity {
 
     // settings page widgets
     private TextView setGuest, setSched;
+    private TextView setAdb, setWeb, setOcr;
     private TextView setWebZoom;
     private TextView setAlasSrc;
     private TextView setAlasSerial;
@@ -285,7 +290,7 @@ public final class AlasActivity extends Activity {
         }
         if (i == 1 && !webLoaded) {
             webLoaded = true;
-            web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+            web.loadUrl("http://127.0.0.1:" + alasPort + "/");
         }
         if (i == 1 && webLoaded) pollSchedState();
         refreshStates();
@@ -995,6 +1000,9 @@ public final class AlasActivity extends Activity {
         if (swNavHangar != null) swNavHangar.setChecked(navHangar);
         if (swLogNoDate != null) swLogNoDate.setChecked(logNoDate);
         if (setAlasSerial != null) setAlasSerial.setText(alasSerialNow());
+        if (setAdb != null) setAdb.setText(HOST + ":" + adbPort);
+        if (setWeb != null) setWeb.setText(HOST + ":" + alasPort);
+        if (setOcr != null) setOcr.setText(HOST + ":" + ocrPort);
         if (swAutoStart != null) swAutoStart.setChecked(autoStart);
         if (swWatchdog != null) swWatchdog.setChecked(watchdog);
         if (swKeepAudio != null) swKeepAudio.setChecked(keepAudio);
@@ -1167,7 +1175,7 @@ public final class AlasActivity extends Activity {
         guestVolBusy = true;
         guestVolAt = now;
         new Thread(() -> {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 4000)) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 4000)) {
                 if (want == 0) {
                     String v = adb.shellTrim("settings get system volume_music_speaker");
                     try {
@@ -1238,7 +1246,7 @@ public final class AlasActivity extends Activity {
         wdEscalating = true;
         appendLog("看门狗：15 分钟内第 " + WD_ESCALATE_HITS + " 次掉线，杀掉游戏 " + pkg + " 并重启 ALAS");
         new Thread(() -> {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 6000)) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 6000)) {
                 adb.shell("am force-stop " + pkg);
                 appendLog("看门狗：已杀掉 " + pkg);
             } catch (Throwable t) {
@@ -1360,28 +1368,114 @@ public final class AlasActivity extends Activity {
         }
     }
 
-    /** Writes the guest ADB address (plus the screenshot/control methods it needs) into ALAS's alas.json. */
+    /** Writes the guest ADB address (plus the screenshot/control methods it needs) into ALAS's alas.json and the ports into deploy.yaml. */
     private void pushAlasConfig() {
         if (proot == null || !proot.alasInstalled()) { appendLog("ALAS 源码还没就绪"); return; }
         new Thread(() -> {
-            try {
-                java.io.File f = new java.io.File(proot.alasDir(), "config/alas.json");
-                if (!f.isFile()) { appendLog("没找到 ALAS 配置文件：" + f); return; }
+            pushPortsToAlas();
+            appendLog("调度器正在运行时，停止后重新开始挂机才会用新配置。");
+            ui.post(this::refreshSettingsLabels);
+            if (webLoaded) ui.post(this::reloadWebPage);
+        }, "push-alas-cfg").start();
+    }
+
+    /**
+     * 把当前用的端口写进 ALAS 配置（每次启动都会调用）：
+     *   alas.json    Alas.Emulator.Serial = 127.0.0.1:<adbPort>（并设好 ADB / MaaTouch）
+     *   deploy.yaml  Deploy.Webui.WebuiPort = <alasPort>、Deploy.Ocr.OcrServerPort / OcrClientAddress = 127.0.0.1:<ocrPort>
+     */
+    private boolean pushPortsToAlas() {
+        if (proot == null || !proot.alasInstalled()) return false;
+        try {
+            java.io.File f = new java.io.File(proot.alasDir(), "config/alas.json");
+            if (f.isFile()) {
                 String text = new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8);
                 org.json.JSONObject root = new org.json.JSONObject(text);
                 org.json.JSONObject emu = root.getJSONObject("Alas").getJSONObject("Emulator");
-                emu.put("Serial", HOST + ":" + ADB_PORT);
+                emu.put("Serial", HOST + ":" + adbPort);
                 emu.put("ScreenshotMethod", "ADB");
                 emu.put("ControlMethod", "MaaTouch");
                 java.nio.file.Files.write(f.toPath(), root.toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                appendLog("已把 ADB 地址 " + HOST + ":" + ADB_PORT + " 写入 ALAS 配置（截图 ADB / 操控 MaaTouch）");
-                appendLog("调度器正在运行时，停止后重新开始挂机才会用新地址。");
-                ui.post(this::refreshSettingsLabels);
-                if (webLoaded) ui.post(this::reloadWebPage);
-            } catch (Throwable t) {
-                appendLog("写入 ALAS 配置失败: " + t);
+            } else {
+                appendLog("没找到 ALAS 配置文件：" + f);
             }
-        }, "push-alas-cfg").start();
+            java.io.File d = new java.io.File(proot.alasDir(), "config/deploy.yaml");
+            if (d.isFile()) {
+                String t = new String(java.nio.file.Files.readAllBytes(d.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+                t = yamlSet(t, "WebuiPort", String.valueOf(alasPort));
+                t = yamlSet(t, "OcrServerPort", String.valueOf(ocrPort));
+                t = yamlSet(t, "OcrClientAddress", HOST + ":" + ocrPort);
+                java.nio.file.Files.write(d.toPath(), t.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            appendLog("已写入 ALAS 配置：Serial=" + HOST + ":" + adbPort + "，WebUI 端口 " + alasPort + "，OCR 端口 " + ocrPort);
+            return true;
+        } catch (Throwable t) {
+            appendLog("写入 ALAS 配置失败: " + t);
+            return false;
+        }
+    }
+
+    /** Replaces the value of "  Key: old" lines in the flat deploy.yaml (keeps indentation). */
+    private static String yamlSet(String text, String key, String value) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^(\\s*)" + key + ":[^\\r\\n]*$").matcher(text);
+        if (!m.find()) return text;
+        return m.replaceFirst("$1" + key + ": " + value);
+    }
+
+    // ------------------------------------------------------------------ ports
+
+    /** 127.0.0.1 上的这个端口现在能不能 bind（被任何程序占着就是 false）。 */
+    private static boolean portBindable(int port) {
+        try (java.net.ServerSocket s = new java.net.ServerSocket()) {
+            s.setReuseAddress(false);
+            s.bind(new java.net.InetSocketAddress(HOST, port));
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    /** 从 preferred 往上找第一个空闲端口；avoid 是另一个已经选走的端口。 */
+    private static int pickFreePort(int preferred, int avoid) {
+        for (int i = 0; i < 80; i++) {
+            int port = preferred + i;
+            if (port > 65000) break;
+            if (port == avoid) continue;
+            if (portBindable(port)) return port;
+        }
+        for (int i = 0; i < 20; i++) {
+            try (java.net.ServerSocket s = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName(HOST))) {
+                int port = s.getLocalPort();
+                if (port != avoid) return port;
+            } catch (java.io.IOException ignored) { }
+        }
+        return preferred;
+    }
+
+    /** 起客机之前选好它的 adbd 端口：默认 5566，被占就沿用上次的或换一个，写进客机的 build.prop。 */
+    private void chooseAdbPortBeforeStart() {
+        int cur = guest.adbPort();
+        int picked;
+        if (portBindable(ADB_PORT_DEFAULT)) picked = ADB_PORT_DEFAULT;
+        else if (!portBindable(cur)) picked = pickFreePort(ADB_PORT_DEFAULT + 1, -1);
+        else picked = cur;
+        adbPort = picked;
+        guest.setAdbPort(picked);
+        if (picked != ADB_PORT_DEFAULT) appendLog("端口 " + ADB_PORT_DEFAULT + " 被占用，客机 ADB 改用 " + picked);
+    }
+
+    /** ALAS WebUI 和 OCR 的端口：先清掉上次残留的进程，再各挑一个空闲的。 */
+    private void chooseAlasPorts() {
+        proot.stopWebui();
+        int web = pickFreePort(ALAS_PORT_DEFAULT, -1);
+        int ocr = pickFreePort(OCR_PORT_DEFAULT, web);
+        if (web != alasPort || ocr != ocrPort) {
+            alasPort = web;
+            ocrPort = ocr;
+        }
+        if (web != ALAS_PORT_DEFAULT) appendLog("端口 " + ALAS_PORT_DEFAULT + " 被占用，ALAS WebUI 改用 " + web);
+        if (ocr != OCR_PORT_DEFAULT) appendLog("端口 " + OCR_PORT_DEFAULT + " 被占用，OCR 服务改用 " + ocr);
+        ui.post(this::refreshSettingsLabels);
     }
 
     private void setLogNoDateValue(boolean on) {
@@ -1563,9 +1657,15 @@ public final class AlasActivity extends Activity {
         Kv sg = kv("客机", "未启动");
         setGuest = sg.value;
         env.addView(sg.root, rowParams());
-        env.addView(kv("ADB 地址", HOST + ":" + ADB_PORT).root, rowParams());
-        env.addView(kv("ALAS WebUI", HOST + ":" + ALAS_PORT).root, rowParams());
-        env.addView(kv("OCR 服务", HOST + ":" + OCR_PORT).root, rowParams());
+        Kv sa = kv("ADB 地址", HOST + ":" + adbPort);
+        setAdb = sa.value;
+        env.addView(sa.root, rowParams());
+        Kv sw = kv("ALAS WebUI", HOST + ":" + alasPort);
+        setWeb = sw.value;
+        env.addView(sw.root, rowParams());
+        Kv so = kv("OCR 服务", HOST + ":" + ocrPort);
+        setOcr = so.value;
+        env.addView(so.root, rowParams());
         Kv ss = kv("ALAS 调度器", "已停止");
         setSched = ss.value;
         env.addView(ss.root, rowParams());
@@ -1660,7 +1760,7 @@ public final class AlasActivity extends Activity {
         LinearLayout.LayoutParams pcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         pcp.topMargin = dp(10);
         cfg.addView(pushCfg, pcp);
-        TextView cfgHint = tv("写入 Serial = 127.0.0.1:5566、截图方式 ADB、操控方式 MaaTouch；调度器正在运行时，停止后重新开始挂机才会用新地址。", 11, C_MUTED, false);
+        TextView cfgHint = tv("每次启动都会自动把当前端口写进去（Serial、WebUI 端口、OCR 端口）；截图 ADB、操控 MaaTouch。调度器正在运行时，停止后重新开始挂机才会用新配置。", 11, C_MUTED, false);
         cfgHint.setPadding(0, dp(6), 0, 0);
         cfg.addView(cfgHint);
         addCard(page, cfg);
@@ -1702,7 +1802,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.4").root, rowParams());
+        about.addView(kv("版本", "0.6.5").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 
@@ -1752,7 +1852,7 @@ public final class AlasActivity extends Activity {
                     if (System.currentTimeMillis() - webReloadAt > 8000) {
                         webReloadAt = System.currentTimeMillis();
                         webLoaded = true;
-                        web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+                        web.loadUrl("http://127.0.0.1:" + alasPort + "/");
                     }
                     return;
                 }
@@ -1928,15 +2028,21 @@ public final class AlasActivity extends Activity {
         if (Native.state() == 0) {
             appendLog("解包 / 启动客机…");
             guest.install(p -> appendLog("解包客机 " + p + "%"));
-            startGuestProcess();
-        } else if (!guestAdbAlive(9000)) {
-            // 客机进程还在，但它的 adbd 已经不响应了（挂着过夜后偶发）：别干等 4 分钟，直接重开客机
-            appendLog("客机没有响应，重新启动客机…");
-            guest.stop();
-            for (int i = 0; i < 30 && Native.state() != 0; i++) Thread.sleep(500);
+            chooseAdbPortBeforeStart();
             startGuestProcess();
         } else {
-            appendLog("客机已在运行");
+            // 已在运行的客机：adbd 端口就是它 build.prop 里写的那个
+            adbPort = guest.adbPort();
+            if (!guestAdbAlive(9000)) {
+                // 客机进程还在，但它的 adbd 已经不响应了（挂着过夜后偶发）：别干等 4 分钟，直接重开客机
+                appendLog("客机没有响应，重新启动客机…");
+                guest.stop();
+                for (int i = 0; i < 30 && Native.state() != 0; i++) Thread.sleep(500);
+                chooseAdbPortBeforeStart();
+                startGuestProcess();
+            } else {
+                appendLog("客机已在运行");
+            }
         }
         waitBoot();
         configureGuest();
@@ -1946,7 +2052,7 @@ public final class AlasActivity extends Activity {
     private boolean guestAdbAlive(int ms) {
         long deadline = System.currentTimeMillis() + ms;
         while (System.currentTimeMillis() < deadline) {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 2000)) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 2000)) {
                 adb.shellTrim("echo ok");
                 return true;
             } catch (Exception ignored) {
@@ -1998,7 +2104,7 @@ public final class AlasActivity extends Activity {
         int n = 0;
         Exception last = null;
         while (System.currentTimeMillis() < deadline) {
-            try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 4000)) {
+            try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 4000)) {
                 String boot = adb.shellTrim("getprop sys.boot_completed");
                 n++;
                 if ("1".equals(boot)) { appendLog("客机已开机"); return; }
@@ -2020,7 +2126,7 @@ public final class AlasActivity extends Activity {
     };
 
     private boolean isNetworkValidated() {
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 6000)) {
+        try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 6000)) {
             return adb.shellTrim("dumpsys connectivity | grep -m1 -o 'everValidated{true}'").contains("everValidated{true}");
         } catch (Exception e) {
             return false;
@@ -2038,7 +2144,7 @@ public final class AlasActivity extends Activity {
 
     /** Applies the guest settings; if the network is not validated yet, restarts the guest so they take effect. */
     private void configureGuest() throws Exception {
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 8000)) {
+        try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 8000)) {
             for (String s : GUEST_SETTINGS) adb.shell(s);
         }
         if (waitValidated(6000)) {
@@ -2055,7 +2161,7 @@ public final class AlasActivity extends Activity {
             return;
         }
         appendLog("仍未通过验证，重启客机 networkstack…");
-        try (AlasAdb adb = AlasAdb.connect(HOST, ADB_PORT, 8000)) {
+        try (AlasAdb adb = AlasAdb.connect(HOST, adbPort, 8000)) {
             String pid = adb.shellTrim("ps -A -o PID,ARGS | grep com.android.networkstack.process | grep -v grep | awk '{print $1}' | head -1");
             if (!pid.isEmpty()) adb.shell("kill " + pid);
         }
@@ -2075,6 +2181,9 @@ public final class AlasActivity extends Activity {
         try {
             proot = ensureProot();
             proot.prepare();
+            chooseAlasPorts();
+            pushPortsToAlas();          // 每次启动都把当前端口写进 alas.json / deploy.yaml
+            proot.setOcrPort(ocrPort);
             proot.start();
             appendLog("ALAS 控制台已启动");
             if (autoStart) autoStartPending = true;
@@ -2083,7 +2192,7 @@ public final class AlasActivity extends Activity {
             ui.postDelayed(() -> {
                 if (!webLoaded && web != null) {
                     webLoaded = true;
-                    web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+                    web.loadUrl("http://127.0.0.1:" + alasPort + "/");
                 }
             }, 4000);
         } catch (Throwable t) {
@@ -2120,6 +2229,8 @@ public final class AlasActivity extends Activity {
                 AlasProot p = ensureProot();
                 p.stopWebui();
                 p.repullAlas();
+                pushPortsToAlas();
+                p.setOcrPort(ocrPort);
                 p.start();
                 appendLog("ALAS 控制台已启动");
                 ui.post(this::reloadWebPage);
@@ -2172,6 +2283,8 @@ public final class AlasActivity extends Activity {
                 p.ensureRootfs();
                 p.writeResolvConf();
                 p.importAlasArchive(tmp, name);
+                pushPortsToAlas();
+                p.setOcrPort(ocrPort);
                 p.start();
                 appendLog("ALAS 控制台已启动");
                 ui.post(this::reloadWebPage);
@@ -2203,7 +2316,7 @@ public final class AlasActivity extends Activity {
         if (schedCtlBusy) { appendLog("上一个操作还没完成…"); return; }
         if (!webLoaded) {
             webLoaded = true;
-            web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+            web.loadUrl("http://127.0.0.1:" + alasPort + "/");
             appendLog("ALAS 页面还在加载，请稍候再试");
             return;
         }
@@ -2244,7 +2357,7 @@ public final class AlasActivity extends Activity {
                     if (mode.equals("start")) desiredRunning = true;
                     appendLog(mode.equals("start") ? "ALAS 已在运行" : "ALAS 已停止");
                 } else if ("nopage".equals(res) && attempt > 0) {
-                    web.loadUrl("http://127.0.0.1:" + ALAS_PORT + "/");
+                    web.loadUrl("http://127.0.0.1:" + alasPort + "/");
                     ui.postDelayed(() -> clickSchedButton(mode, attempt - 1), 2500);
                 } else {
                     schedCtlBusy = false;

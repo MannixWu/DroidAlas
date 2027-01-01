@@ -23,7 +23,10 @@ import java.util.zip.ZipInputStream;
 final class AlasProot {
     interface Sink { void accept(String s); }
 
-    static final int OCR_PORT = 22268;
+    private int ocrPort = 22268;
+
+    /** 外挂 OCR 服务监听的端口（由 AlasActivity 启动时挑好的空闲端口，见 deploy.yaml OcrServerPort）。 */
+    void setOcrPort(int port) { ocrPort = port; }
 
     static final String ALAS_REPO = "https://github.com/LmeSzinc/AzurLaneAutoScript.git";
     /** GitHub first; the two ghproxy mirrors are only tried when the direct clone fails. */
@@ -444,7 +447,7 @@ final class AlasProot {
         ocr.add("/usr/bin/python3");
         ocr.add("/opt/alas-ocr/server.py");
         ocr.add("--port");
-        ocr.add(String.valueOf(OCR_PORT));
+        ocr.add(String.valueOf(ocrPort));
         ocrProc = spawn("ocr", ocr, new File(rootfsDir, "opt/alas-ocr"));
 
         // 2) upstream ALAS WebUI (gui.py), via our reload launcher (ALAS itself untouched)

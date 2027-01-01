@@ -4,6 +4,15 @@
 
 APK：`outputs/ALAS-Droidbox-0.1.0.apk`（约 1.24 GB，内含 droidbox 客机镜像 + ALAS rootfs）
 
+## 0.6.5（2027-01-01 12:21）启动时自动挑空闲端口 + 每次启动都把端口写进 ALAS 配置
+
+- 端口不再是写死的常量，改成运行时三个字段：`adbPort`（客机 adbd，默认 5566）、`alasPort`（ALAS WebUI，默认 22267）、`ocrPort`（外挂 OCR，默认 22268）。
+- **客机 ADB 端口**（`chooseAdbPortBeforeStart()`，在起客机之前）：5566 能 bind 就用 5566；被占用则沿用上次客机用的端口（若它也空着）否则从 5567 往上找第一个空端口，写进客机 `system/build.prop` 的 `service.adb.tcp.port`（`Guest.adbPort()/setAdbPort()`），客机 adbd 就听在新端口上。客机已经在运行时直接读它 build.prop 里的端口。
+- **ALAS WebUI / OCR 端口**（`chooseAlasPorts()`，在起 OCR 和 ALAS 之前）：先 `proot.stopWebui()` 清掉自己上次残留的进程（否则端口会被自己占着误判），再分别从 22267 / 22268 往上找空闲端口。
+- **每次启动推送配置**（`pushPortsToAlas()`）：`alas.json` 的 `Alas.Emulator.Serial = 127.0.0.1:<adbPort>`（截图 ADB、操控 MaaTouch），`deploy.yaml` 的 `WebuiPort`、`OcrServerPort`、`OcrClientAddress=127.0.0.1:<ocrPort>`；`proot.setOcrPort(ocrPort)` 让 OCR 服务也听新端口；设置页「重新拉取 / 导入源码包」后重启控制台前同样会推一次。所有 web 加载、看门狗、音量静音、重启客机等都改用当前字段。
+- 设置页「运行状态」的 ADB 地址 / ALAS WebUI / OCR 服务三行随当前端口刷新；配置提示文字改成「每次启动都会自动把当前端口写进去」。
+- 真机验证：用 `nc -L` 占住 5566/22267/22268 后启动 → 日志 `端口 5566 被占用，客机 ADB 改用 5567`、`端口 22267 被占用，ALAS WebUI 改用 22269`、`端口 22268 被占用，OCR 服务改用 22270`、`已写入 ALAS 配置：Serial=127.0.0.1:5567，WebUI 端口 22269，OCR 端口 22270`；`ss -ltn` 见 5567 / 22269 / 22270 在听，deploy.yaml 与 alas.json 同步更新。清掉占用后重启恢复正常 5566/22267/22268（客机 build.prop 也改回 5566）。
+
 ## 0.6.4（2027-01-01 12:07）
 
 **客机挂着过夜后 adbd 不响应 → 自动重开客机。** 现象：app 停在「正在启动环境…」，预览还是客机桌面，但 ALAS 日志一直 `failed to connect to '127.0.0.1:5566': Connection timed out`，4 分钟后 `启动失败: java.io.IOException: 等待客机启动超时`。
