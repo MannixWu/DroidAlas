@@ -4,6 +4,21 @@
 
 APK：`outputs/ALAS-Droidbox-0.1.0.apk`（约 1.24 GB，内含 droidbox 客机镜像 + ALAS rootfs）
 
+## 0.6.7（2027-01-01 23:22）挂机页「开始挂机」没反应：ALAS 页面停在「开发/主页」时回不到总览
+
+**现象**：点「开始挂机」没动静，日志 `没找到 ALAS 的「启动」按钮，请到 ALAS 页面看一眼`；之前还会看到看门狗每 30 秒 `调度器已停止，自动重新开始挂机` → `ALAS 已在运行` 死循环（甚至 15 分钟内反复杀游戏）。
+
+**原因**：ALAS 会把侧边栏最后停留的入口记在浏览器 localStorage（`aside`），重开页面 / 重启 ALAS 后回到上次的页面。如果上次停在「开发」的「主页」（语言/主题那个页面），页面**有** `#pywebio-scope-header_status`（且文本为空），但**没有** `#pywebio-scope-scheduler_btn`。旧代码：
+- `JS_READ_STATE` 只看 header → 把空文本当成 `idle` → 看门狗以为掉线，不停点启动；
+- `clickSchedButton` 只认 `总览` 按钮 → 开发主页的菜单是 主页/更新器/远程控制/工具，没有「总览」，于是报「没找到按钮」直接放弃。
+
+**修复**：
+- `JS_READ_STATE`：没有 `#pywebio-scope-scheduler_btn` 的页面返回 `devpage`（不是 idle）；`等待更新` 也算 running。
+- `pollSchedState`：读到 `devpage` 且当前不在 ALAS 标签页时（用户没在看），自动点侧边栏实例图标 `#pywebio-scope-alas-instance-0 button` 回到总览（每 3 秒最多一次）。
+- `clickSchedButton`：不再只试 1 次（改 6 次，间隔 2 秒）；每次先找按钮，找不到依次尝试点菜单里的「总览」、任意「返回」按钮、侧边栏实例图标；只有 `nopage`（还没加载出来）才重新 `loadUrl`，`notoverview` 只重试不刷新页面（避免刚点完菜单就被刷新掉）。按钮已显示「停止」/「启动」时按 `running`/`idle` 处理。
+
+**真机验证**（0.6.7，versionCode 42）：在 ALAS 页手动点「开发」停在语言页面后，切回挂机页 → 自动回到总览、日志正常；「停止挂机」→ `挂机已停止`；「开始挂机」→ `已开始挂机（ALAS 调度器运行中）`；重启 app 后从开发主页状态也能自动回总览并「启动后自动挂机」成功。看门狗开着时不再误触发。
+
 ## 0.6.6（2027-01-01 16:47）看门狗默认关；返回键只退后台；设置里加红色「退出应用」
 
 - 「掉线自动拉起」默认值 `true` → `false`（SharedPreferences 里已存过值的机器需手动关一下；本机已关）。

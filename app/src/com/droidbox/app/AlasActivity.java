@@ -86,6 +86,7 @@ public final class AlasActivity extends Activity {
     private volatile String schedWeb = "";
     private volatile boolean schedCtlBusy;
     private long schedPollAt;
+    private long overviewNavAt;
     private long webReloadAt;
     // the hangar log has two tabs: the app's own output and ALAS's console output
     private final StringBuilder appLogBuf = new StringBuilder();
@@ -1803,7 +1804,7 @@ public final class AlasActivity extends Activity {
         // ---- 关于
         LinearLayout about = card();
         about.addView(tv("关于", 13, C_MUTED, true));
-        about.addView(kv("版本", "0.6.6").root, rowParams());
+        about.addView(kv("版本", "0.6.7").root, rowParams());
         about.addView(kv("ALAS", "上游原版（未修改）").root, rowParams());
         addCard(page, about);
 
@@ -1845,8 +1846,11 @@ public final class AlasActivity extends Activity {
             "if(location.search.indexOf('app=')>=0 && location.search.indexOf('app=index')<0) return 'otherapp';" +
             "var e=document.querySelector('#pywebio-scope-header_status');" +
             "if(!e) return 'nopage';" +
+            // the header is on every ALAS page (overview / updater / manage ...): only the overview has the scheduler button
+            "if(!document.querySelector('#pywebio-scope-scheduler_btn')) return 'devpage';" +
             "var t=e.innerText||'';" +
             "if(t.indexOf('\u8fd0\u884c\u4e2d')>=0) return 'running';" +   // 运行中
+            "if(t.indexOf('\u7b49\u5f85\u66f4\u65b0')>=0) return 'running';" +   // 等待更新
             "return 'idle';})()";
 
     private void pollSchedState() {
@@ -1858,6 +1862,18 @@ public final class AlasActivity extends Activity {
             web.evaluateJavascript(JS_READ_STATE, v -> {
                 String st = jsString(v);
                 if ("otherapp".equals(st)) return;   // user is on another ALAS page (e.g. 管理): leave it alone
+                if ("devpage".equals(st)) {
+                    // ALAS remembers the last sidebar entry (localStorage "aside"); 开发/主页 has the header but no
+                    // scheduler button. While the ALAS tab is not in front, click the instance icon to go back to 总览.
+                    if (tab != 1 && !schedCtlBusy && System.currentTimeMillis() - overviewNavAt > 3000) {
+                        overviewNavAt = System.currentTimeMillis();
+                        try {
+                            web.evaluateJavascript("(function(){var b=document.querySelector('#pywebio-scope-alas-instance-0 button');" +
+                                    "if(b){b.click();return 'ok';}return 'none';})()", null);
+                        } catch (Throwable ignored) { }
+                    }
+                    return;
+                }
                 if ("nopage".equals(st)) {
                     // page not loaded (webui was still starting when we first loaded it) -> retry
                     if (System.currentTimeMillis() - webReloadAt > 8000) {
@@ -2339,40 +2355,52 @@ public final class AlasActivity extends Activity {
         schedCtlBusy = true;
         if (mode.equals("stop")) desiredRunning = false;
         appendLog(mode.equals("start") ? "开始挂机…" : "停止挂机…");
-        clickSchedButton(mode, 1);
+        clickSchedButton(mode, 6);
     }
 
     /** Clicks the ALAS page's own 启动/停止 button (the same one you'd tap on the ALAS tab). */
     private void clickSchedButton(String mode, int attempt) {
         String label = mode.equals("start") ? "启动" : "停止";
-        // JS: click the scheduler button if it is on screen; otherwise switch the ALAS menu to 总览 first
+        // JS: click the scheduler button if the overview is on screen; otherwise use ALAS' own way back
+        // (总览 in the index menu, 主页 in the 开发/更新器 menu, 返回 on sub pages) and let the app retry.
         String js = "(function(){var label=" + jsStr(label) + ";" +
-                "if(location.search.indexOf('app=')>=0 && location.search.indexOf('app=index')<0){" +
-                "  var al=document.querySelectorAll('button');" +
-                "  for(var k=0;k<al.length;k++){if((al[k].innerText||'').trim()==='返回'){al[k].click();return 'navigated';}}" +
-                "  return 'otherapp';}" +
                 "var bs=document.querySelectorAll('#pywebio-scope-scheduler_btn button');" +
-                "for(var i=0;i<bs.length;i++){if((bs[i].innerText||'').trim()===label){bs[i].click();return 'clicked';}}" +
+                "for(var i=0;i<bs.length;i++){var t=(bs[i].innerText||'').trim();" +
+                "if(t===label){bs[i].click();return 'clicked';}" +
+                "if(t==='\u542f\u52a8'||t==='\u505c\u6b62') return t==='\u505c\u6b62'?'running':'idle';}" +
                 "var ms=document.querySelectorAll('#pywebio-scope-menu button');" +
-                "for(var j=0;j<ms.length;j++){if((ms[j].innerText||'').trim()==='总览'){ms[j].click();return 'navigated';}}" +
-                "var hs=document.querySelector('#pywebio-scope-header_status');" +
-                "if(!hs) return 'nopage';" +
-                "return 'nobutton';})()";
+                "for(var j=0;j<ms.length;j++){var x=(ms[j].innerText||'').trim();" +
+                "if(x==='\u603b\u89c8'){ms[j].click();return 'navigated';}}" +
+                "var al=document.querySelectorAll('button');" +
+                "for(var k=0;k<al.length;k++){if((al[k].innerText||'').trim()==='\u8fd4\u56de'){al[k].click();return 'navigated';}}" +
+                "var ab=document.querySelector('#pywebio-scope-alas-instance-0 button');" +
+                "if(ab){ab.click();return 'navigated';}" +
+                "return 'notoverview';})()";
         try {
             web.evaluateJavascript(js, v -> {
                 String res = jsString(v);
                 if ("clicked".equals(res)) {
                     waitSchedFlip(mode, System.currentTimeMillis(), 12000);
                 } else if ("navigated".equals(res) && attempt > 0) {
-                    ui.postDelayed(() -> clickSchedButton(mode, attempt - 1), 1500);
-                } else if ("nobutton".equals(res)) {
-                    // button carries the other label (state already changed) -> read state, done
+                    ui.postDelayed(() -> clickSchedButton(mode, attempt - 1), 2000);
+                } else if ("running".equals(res)) {
+                    // the overview's button already says 停止 -> the scheduler is running
                     schedCtlBusy = false;
                     schedPollAt = 0;
                     ui.postDelayed(this::pollSchedState, 300);
                     if (mode.equals("start")) desiredRunning = true;
-                    appendLog(mode.equals("start") ? "ALAS 已在运行" : "ALAS 已停止");
+                    appendLog("ALAS 已在运行");
+                } else if ("idle".equals(res)) {
+                    schedCtlBusy = false;
+                    schedPollAt = 0;
+                    ui.postDelayed(this::pollSchedState, 300);
+                    appendLog("ALAS 已停止");
+                } else if ("notoverview".equals(res) && attempt > 0) {
+                    // the ALAS page is on another page (开发主页 / 更新器 / 管理 ...): JS is clicking its way back
+                    if (attempt == 6) appendLog("ALAS 页面不在总览，切回总览…");
+                    ui.postDelayed(() -> clickSchedButton(mode, attempt - 1), 2000);
                 } else if ("nopage".equals(res) && attempt > 0) {
+                    webLoaded = true;
                     web.loadUrl("http://127.0.0.1:" + alasPort + "/");
                     ui.postDelayed(() -> clickSchedButton(mode, attempt - 1), 2500);
                 } else {

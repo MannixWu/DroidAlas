@@ -15,7 +15,7 @@ JAR = os.path.join(TC, "sdk", "platforms", "android-36", "android.jar")
 APP = os.path.join(ROOT, "work", "app")
 OUT = os.path.join(ROOT, "work", "build")
 DIST = os.path.join(ROOT, "outputs")
-APK_NAME = "DroidAlas-0.6.6.apk"
+APK_NAME = "DroidAlas-0.6.7.apk"
 KEYSTORE = os.path.join(OUT, "alas-droidbox.keystore")
 
 def run(cmd, **kw):
@@ -48,7 +48,7 @@ def main():
             "-A", assets, "-0", "gz", "-0", "tgz",
             "-o", base_apk, res_zip, "--java", gen,
             "--min-sdk-version", "30", "--target-sdk-version", "28",
-            "--version-code", "41", "--version-name", "0.6.6"]
+            "--version-code", "42", "--version-name", "0.6.7"]
     if os.path.exists(base_apk):
         os.remove(base_apk)
     run(link)
